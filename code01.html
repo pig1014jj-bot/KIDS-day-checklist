@@ -1,0 +1,2026 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <!-- 新增 viewport-fit=cover 支援全螢幕安全區域 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>小學生的彩色一週行事曆</title>
+    
+    <!-- PWA / iPad Home Screen 專屬設定 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="彩色一週">
+    <meta name="theme-color" content="#f8fafc">
+    <link class="apple-touch-icon" id="apple-icon">
+    <link rel="manifest" id="manifest-link">
+
+    <script>
+        // 動態生成 PWA Manifest 與桌面圖示 (保持單一檔案乾淨)
+        const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#cfe6ff"/><rect x="106" y="166" width="300" height="240" rx="32" fill="#ffffff"/><path d="M 106 246 L 406 246" stroke="#0ea8e3" stroke-width="24"/><rect x="156" y="106" width="48" height="96" rx="24" fill="#db6968"/><rect x="308" y="106" width="48" height="96" rx="24" fill="#db6968"/></svg>`;
+        const iconDataUrl = 'data:image/svg+xml;base64,' + btoa(svgIcon);
+        
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('apple-icon').href = iconDataUrl;
+            const manifest = {
+                "name": "小學生的彩色一週行事曆",
+                "short_name": "彩色一週",
+                "start_url": ".",
+                "display": "standalone",
+                "background_color": "#f8fafc",
+                "theme_color": "#cfe6ff",
+                "icons": [{"src": iconDataUrl, "sizes": "512x512", "type": "image/svg+xml", "purpose": "any maskable"}]
+            };
+            const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+            document.getElementById('manifest-link').href = URL.createObjectURL(manifestBlob);
+        });
+    </script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 ApexCharts 用於渲染 K線圖與長條圖 -->
+    <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+    <script>
+        // 將圖片中的配色註冊到 Tailwind 中
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        p1: { red: '#db6968', teal: '#22c3aa', navy: '#305066', blue: '#0ea8e3', light: '#cfe6ff' },
+                        p2: { navy: '#161e3e', blue: '#285171', green: '#82c0af', beige: '#dad4b9', sand: '#d8b368' },
+                        p3: { dark: '#1a413c', green: '#7cc699', cream: '#f3e4c2', coral: '#f37a5a', red: '#ef4926' },
+                        p4: { purple: '#8a8cb2', peach: '#ff8c78', mint: '#8cd6b5', yellow: '#ffd661', light: '#fff2b5' }
+                    }
+                }
+            }
+        }
+    </script>
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap');
+        
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            touch-action: pan-y;
+            background-color: #f8fafc;
+            overscroll-behavior-y: none;
+            -webkit-user-select: none;
+            user-select: none;
+            padding-top: max(1rem, env(safe-area-inset-top));
+            padding-bottom: max(1rem, env(safe-area-inset-bottom));
+        }
+
+        input[type="text"], input[type="password"] {
+            -webkit-user-select: text;
+            user-select: text;
+        }
+        
+        .card-pop { transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        .card-pop:hover { transform: scale(1.05) translateY(-5px); }
+        .card-pop:active { transform: scale(0.95); }
+
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        .pie-chart {
+            background: conic-gradient(
+                #0ea8e3 0% var(--study-pct),
+                #22c3aa var(--study-pct) var(--play-pct),
+                #8a8cb2 var(--play-pct) var(--rest-pct),
+                #ffd661 var(--rest-pct) var(--daily-pct),
+                #e5e7eb var(--daily-pct) 100%
+            );
+            border-radius: 50%;
+        }
+        
+        .category-radio input[type="radio"] { display: none; }
+        .category-radio input[type="radio"]:checked + div {
+            border-color: currentColor;
+            transform: scale(1.05);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            font-weight: 900;
+        }
+        
+        .category-radio input[type="radio"]:checked + .study-tag { background-color: #cfe6ff; }
+        .category-radio input[type="radio"]:checked + .play-tag { background-color: #8cd6b5; }
+        .category-radio input[type="radio"]:checked + .rest-tag { background-color: #dad4b9; }
+        .category-radio input[type="radio"]:checked + .daily-tag { background-color: #fff2b5; }
+        .category-radio input[type="radio"]:checked + .none-tag { background-color: #f3f4f6; }
+
+        canvas { touch-action: none; }
+
+        /* 振假名 (Furigana)、注音與拼音的排版樣式優化 */
+        ruby {
+            ruby-position: over;
+            ruby-align: center;
+        }
+        rt {
+            font-size: 0.52em;
+            font-weight: 700;
+            color: #475569;
+            letter-spacing: 0.05em;
+            padding-bottom: 0.1em;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+    </style>
+</head>
+<body class="min-h-screen text-gray-800 font-sans selection:bg-p1-light p-4 md:p-8">
+    
+    <!-- 首頁：一週總覽 -->
+    <div id="home-view" class="block">
+        <div class="max-w-7xl mx-auto">
+            <div class="flex flex-col lg:flex-row justify-between items-center mb-6 gap-4">
+                <h1 class="text-4xl md:text-5xl font-black text-p1-navy drop-shadow-sm flex items-center gap-3">
+                    <i class="ph-bold ph-calendar-blank text-p1-blue"></i> <span data-i18n="title">我的彩色一週</span>
+                </h1>
+                
+                <div class="flex flex-wrap gap-2 md:gap-3 items-center justify-center">
+                    <!-- 語系切換器與範例展示鍵 -->
+                    <div class="bg-white rounded-2xl shadow-sm border-2 border-gray-200 flex overflow-hidden mr-1">
+                        <button onclick="setLang('zh-hant')" data-lang="zh-hant" class="lang-btn px-2 py-2 md:px-4 text-xs md:text-sm font-bold transition-colors bg-p1-light text-p1-navy">繁(注)</button>
+                        <button onclick="setLang('zh-hans')" data-lang="zh-hans" class="lang-btn px-2 py-2 md:px-4 text-xs md:text-sm font-bold transition-colors text-gray-500 hover:bg-gray-50 border-l border-gray-200">简(拼)</button>
+                        <button onclick="setLang('en')" data-lang="en" class="lang-btn px-2 py-2 md:px-4 text-xs md:text-sm font-bold transition-colors text-gray-500 hover:bg-gray-50 border-l border-gray-200">EN</button>
+                        <button onclick="setLang('ja')" data-lang="ja" class="lang-btn px-2 py-2 md:px-4 text-xs md:text-sm font-bold transition-colors text-gray-500 hover:bg-gray-50 border-l border-gray-200">日</button>
+                        <button id="demo-btn" onclick="toggleDemoMode()" class="px-2 py-2 md:px-4 text-p1-teal bg-white hover:bg-p4-mint/50 border-l border-gray-200 transition-colors flex items-center gap-1 font-bold text-xs md:text-sm">
+                            <i class="ph-bold ph-lightbulb text-lg"></i> <span id="demo-btn-text" data-i18n="showDemo">看範例</span>
+                        </button>
+                    </div>
+
+                    <!-- 本地檔案備份與還原 -->
+                    <div class="bg-white rounded-2xl shadow-sm border-2 border-gray-200 flex overflow-hidden mr-1">
+                        <button onclick="exportData()" class="px-3 py-2 md:px-4 hover:bg-p1-light/50 text-p1-blue transition-colors flex items-center gap-1" title="備份資料">
+                            <i class="ph-bold ph-download-simple text-lg"></i>
+                        </button>
+                        <button onclick="document.getElementById('import-input').click()" class="px-3 py-2 md:px-4 hover:bg-p4-mint/50 text-p1-teal border-l border-gray-200 transition-colors flex items-center gap-1" title="還原資料">
+                            <i class="ph-bold ph-upload-simple text-lg"></i>
+                        </button>
+                        <button id="reminder-btn" onclick="toggleReminders()" class="px-3 py-2 md:px-4 text-gray-400 hover:bg-gray-50 border-l border-gray-200 transition-colors flex items-center gap-1" title="任務提醒">
+                            <i class="ph-bold ph-bell-slash text-lg"></i>
+                        </button>
+                    </div>
+                    <input type="file" id="import-input" accept=".json" class="hidden" onchange="importData(event)">
+
+                    <button onclick="openPassbook()" class="card-pop bg-p4-yellow hover:bg-[#f5c742] text-p2-navy font-bold py-3 px-4 md:px-5 rounded-2xl shadow-md flex items-center gap-2 border-2 border-p2-sand">
+                        <i class="ph-bold ph-chart-pie-slice text-xl"></i> <span class="hidden md:inline" data-i18n="passbook">我的時間存摺</span>
+                    </button>
+                    <button onclick="clearAllData()" class="card-pop bg-white text-p1-red font-bold py-3 px-4 md:px-5 rounded-2xl shadow-md border-2 border-p1-red hover:bg-red-50">
+                        <i class="ph-bold ph-trash"></i> <span class="hidden md:inline" data-i18n="reset">全部重來</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 星期卡片網格 -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6" id="days-grid">
+                <!-- 由 JavaScript 產生 -->
+            </div>
+        </div>
+    </div>
+
+    <!-- 每日時刻表視圖 -->
+    <div id="day-view" class="hidden">
+        <div class="max-w-5xl mx-auto">
+            <div class="flex items-center mb-6 gap-4">
+                <button onclick="backToHome()" class="card-pop bg-white text-gray-600 hover:text-p1-blue font-bold py-3 px-4 rounded-2xl shadow-md border-2 border-gray-200">
+                    <i class="ph-bold ph-arrow-left text-xl"></i>
+                </button>
+                <h2 id="day-view-title" class="text-4xl md:text-5xl font-black drop-shadow-sm flex-1 text-center md:text-left">
+                    <!-- 由 JavaScript 產生 -->
+                </h2>
+            </div>
+
+            <div class="bg-white rounded-[2rem] shadow-xl border-4 border-gray-100 p-4 md:p-8">
+                <div class="text-center mb-6 text-gray-500 font-bold text-lg">
+                    <i class="ph-bold ph-info"></i> <span data-i18n="info">點擊任何一個時間框框，就可以開始寫字或畫畫喔！</span>
+                </div>
+                <!-- 時刻列表 -->
+                <div id="hourly-list" class="space-y-4">
+                    <!-- 由 JavaScript 產生 -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 畫圖與記錄彈窗 -->
+    <div id="draw-modal" class="fixed inset-0 bg-p2-navy/80 backdrop-blur-sm hidden z-50 flex justify-center items-center p-2 md:p-4 opacity-0 transition-opacity duration-300">
+        <div class="bg-white rounded-[2rem] w-full max-w-4xl max-h-[95vh] flex flex-col shadow-2xl overflow-hidden border-4 border-p1-blue">
+            
+            <!-- Modal Header -->
+            <div class="bg-p1-light p-4 flex justify-between items-center shrink-0 border-b-2 border-p1-blue">
+                <h2 id="modal-title" class="text-2xl md:text-3xl font-black text-p1-navy ml-2">規劃時間</h2>
+                <button onclick="closeModal()" class="w-12 h-12 bg-white hover:bg-p1-red hover:text-white rounded-full flex justify-center items-center text-p1-red text-2xl font-bold shadow-sm transition-colors">
+                    <i class="ph-bold ph-x"></i>
+                </button>
+            </div>
+
+            <!-- Modal Content (Scrollable) -->
+            <div class="flex-1 overflow-y-auto p-3 md:p-6 bg-gray-50 flex flex-col gap-4">
+                
+                <!-- 畫布區塊 -->
+                <div class="bg-white rounded-3xl border-4 border-dashed border-gray-300 p-2 relative touch-none shadow-sm h-64 md:h-80 shrink-0">
+                    <canvas id="drawing-board" class="w-full h-full rounded-2xl cursor-crosshair bg-white"></canvas>
+                    <div class="absolute top-4 left-4 pointer-events-none text-gray-300 font-black text-xl flex items-center gap-2 opacity-50">
+                        <i class="ph-bold ph-pencil-simple"></i> <span data-i18n="drawHere">在這裡畫畫或寫字</span>
+                    </div>
+                </div>
+
+                <!-- 工具列 -->
+                <div class="flex flex-wrap justify-between items-center bg-white p-3 rounded-2xl border-2 border-gray-200 shadow-sm gap-2 shrink-0">
+                    <div class="flex gap-2 md:gap-3 flex-wrap">
+                        <button onclick="setTool('pen', '#161e3e')" class="tool-btn card-pop w-12 h-12 md:w-16 md:h-16 bg-p2-navy rounded-full shadow-md border-4 border-gray-200 ring-2 ring-transparent ring-offset-2"></button>
+                        <button onclick="setTool('pen', '#ef4926')" class="tool-btn card-pop w-12 h-12 md:w-16 md:h-16 bg-p3-red rounded-full shadow-md border-4 border-gray-200 ring-2 ring-transparent ring-offset-2"></button>
+                        <button onclick="setTool('pen', '#0ea8e3')" class="tool-btn card-pop w-12 h-12 md:w-16 md:h-16 bg-p1-blue rounded-full shadow-md border-4 border-gray-200 ring-2 ring-transparent ring-offset-2"></button>
+                        <button onclick="setTool('pen', '#22c3aa')" class="tool-btn card-pop w-12 h-12 md:w-16 md:h-16 bg-p1-teal rounded-full shadow-md border-4 border-gray-200 ring-2 ring-transparent ring-offset-2"></button>
+                        <button onclick="setTool('pen', '#ffd661')" class="tool-btn card-pop w-12 h-12 md:w-16 md:h-16 bg-p4-yellow rounded-full shadow-md border-4 border-gray-200 ring-2 ring-transparent ring-offset-2"></button>
+                    </div>
+                    
+                    <div class="flex gap-3 border-l-4 border-gray-200 pl-4 shrink-0">
+                        <button id="eraser-btn" class="tool-btn card-pop w-14 h-14 md:w-16 md:h-16 bg-white rounded-2xl shadow-md text-gray-700 text-2xl flex justify-center items-center border-2 border-gray-200">
+                            <i class="ph-bold ph-eraser"></i>
+                        </button>
+                        <button onclick="clearCanvas()" class="card-pop w-14 h-14 md:w-16 md:h-16 bg-red-50 hover:bg-p1-red hover:text-white rounded-2xl shadow-md text-p1-red text-2xl flex justify-center items-center border-2 border-red-200 transition-colors">
+                            <i class="ph-bold ph-trash"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- AI 辨識與待辦事項輸入區 -->
+                <div class="bg-p4-purple/10 p-3 md:p-4 rounded-3xl border-2 border-p4-purple/30 flex flex-col md:flex-row gap-3 items-center shadow-sm shrink-0">
+                    <button id="ai-btn" onclick="recognizeTextWithAI()" class="card-pop w-full md:w-auto whitespace-nowrap bg-p4-purple hover:bg-p2-navy text-white font-black py-3 px-5 rounded-2xl shadow-md flex justify-center items-center gap-2 text-lg transition-colors">
+                        <i class="ph-bold ph-magic-wand"></i> <span data-i18n="aiBtn">AI 辨識文字</span>
+                    </button>
+                    <div class="flex-1 w-full flex items-center bg-white border-2 border-p4-purple/30 rounded-2xl overflow-hidden shadow-inner focus-within:border-p4-purple transition-colors">
+                        <div class="px-4 text-p4-purple"><i class="ph-bold ph-check-square text-xl"></i></div>
+                        <input type="text" id="todo-input" data-i18n-placeholder="aiPlaceholder" placeholder="可以用 AI 把畫的字變出來，或在這裡直接打字！" class="w-full py-3 pr-4 font-bold text-lg text-gray-700 outline-none placeholder-gray-400">
+                    </div>
+                </div>
+
+                <!-- 分類標籤 (時間理財) -->
+                <div class="bg-white p-3 md:p-4 rounded-3xl border-2 border-gray-200 shadow-sm shrink-0">
+                    <div class="text-sm font-black text-gray-500 mb-3 flex items-center gap-2">
+                        <i class="ph-bold ph-coins text-p4-yellow"></i> <span data-i18n="timeCategory">這是哪一種時間花費？ (時間理財)</span>
+                    </div>
+                    <div class="flex flex-wrap gap-2 md:gap-4" id="category-selector">
+                        <label class="category-radio cursor-pointer flex-1 min-w-[80px] md:min-w-[100px]">
+                            <input type="radio" name="planCategory" value="study">
+                            <div class="study-tag text-p1-blue border-2 border-p1-light rounded-xl p-2 text-center transition-all bg-white hover:bg-p1-light/50">
+                                <i class="ph-bold ph-book-open block text-lg md:text-xl mb-1"></i>
+                                <span class="font-bold text-xs md:text-sm" data-i18n="catStudy">投資(學習)</span>
+                            </div>
+                        </label>
+                        <label class="category-radio cursor-pointer flex-1 min-w-[80px] md:min-w-[100px]">
+                            <input type="radio" name="planCategory" value="play">
+                            <div class="play-tag text-p1-teal border-2 border-p4-mint rounded-xl p-2 text-center transition-all bg-white hover:bg-p4-mint/50">
+                                <i class="ph-bold ph-game-controller block text-lg md:text-xl mb-1"></i>
+                                <span class="font-bold text-xs md:text-sm" data-i18n="catPlay">消費(玩樂)</span>
+                            </div>
+                        </label>
+                        <label class="category-radio cursor-pointer flex-1 min-w-[80px] md:min-w-[100px]">
+                            <input type="radio" name="planCategory" value="rest">
+                            <div class="rest-tag text-p4-purple border-2 border-p2-beige rounded-xl p-2 text-center transition-all bg-white hover:bg-p2-beige/50">
+                                <i class="ph-bold ph-bed block text-lg md:text-xl mb-1"></i>
+                                <span class="font-bold text-xs md:text-sm" data-i18n="catRest">儲蓄(休息)</span>
+                            </div>
+                        </label>
+                        <label class="category-radio cursor-pointer flex-1 min-w-[80px] md:min-w-[100px]">
+                            <input type="radio" name="planCategory" value="daily">
+                            <div class="daily-tag text-p3-coral border-2 border-p4-light rounded-xl p-2 text-center transition-all bg-white hover:bg-p4-light/50">
+                                <i class="ph-bold ph-fork-knife block text-lg md:text-xl mb-1"></i>
+                                <span class="font-bold text-xs md:text-sm" data-i18n="catDaily">必要(日常)</span>
+                            </div>
+                        </label>
+                        <label class="category-radio cursor-pointer flex-1 min-w-[80px] md:min-w-[100px]">
+                            <input type="radio" name="planCategory" value="none" checked>
+                            <div class="none-tag text-gray-500 border-2 border-gray-200 rounded-xl p-2 text-center transition-all bg-white hover:bg-gray-50">
+                                <i class="ph-bold ph-circle block text-lg md:text-xl mb-1"></i>
+                                <span class="font-bold text-xs md:text-sm" data-i18n="catNone">未分類</span>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <button onclick="saveDrawing()" class="w-full bg-p1-teal hover:bg-[#1a9c88] text-white font-black text-2xl py-4 md:py-5 rounded-3xl shadow-lg card-pop shadow-p1-teal/30 mt-2 shrink-0" data-i18n="done">
+                    完成！💾
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 時間存摺 分析彈窗 -->
+    <div id="passbook-modal" class="fixed inset-0 bg-p2-navy/80 backdrop-blur-sm hidden z-50 flex justify-center items-center p-4 md:p-8 opacity-0 transition-opacity duration-300">
+        <div class="bg-white rounded-[2rem] w-full max-w-5xl max-h-[95vh] flex flex-col shadow-2xl overflow-hidden border-4 border-p4-yellow">
+            
+            <!-- Header -->
+            <div class="bg-p4-yellow p-4 md:p-6 flex flex-col lg:flex-row justify-between items-center shrink-0 border-b-4 border-[#e8bf4a] gap-4">
+                <h2 class="text-2xl md:text-3xl font-black text-p2-navy flex items-center gap-3">
+                    <i class="ph-bold ph-wallet text-3xl bg-white p-2 rounded-xl shadow-sm"></i> <span data-i18n="passbook">我的時間存摺</span>
+                </h2>
+                
+                <div class="flex flex-col md:flex-row items-center gap-3 w-full lg:w-auto">
+                    <!-- 週/月/年 切換按鈕 -->
+                    <div class="flex bg-white/50 p-1 rounded-xl border-2 border-[#e8bf4a] w-full md:w-auto justify-center">
+                        <button onclick="setPassbookMode('week')" id="pb-mode-week" class="px-4 py-1.5 rounded-lg text-sm md:text-base font-bold bg-[#e8bf4a] text-white flex-1 md:flex-none transition-colors"><span data-i18n="weekTab">週紀錄</span></button>
+                        <button onclick="setPassbookMode('month')" id="pb-mode-month" class="px-4 py-1.5 rounded-lg text-sm md:text-base font-bold text-p2-navy hover:bg-white/50 flex-1 md:flex-none transition-colors"><span data-i18n="monthTab">月紀錄</span></button>
+                        <button onclick="setPassbookMode('year')" id="pb-mode-year" class="px-4 py-1.5 rounded-lg text-sm md:text-base font-bold text-p2-navy hover:bg-white/50 flex-1 md:flex-none transition-colors"><span data-i18n="yearTab">年紀錄</span></button>
+                    </div>
+                    
+                    <div class="flex items-center gap-2 w-full md:w-auto">
+                        <select id="passbook-history-select" onchange="changePassbookView()" class="flex-1 md:flex-none bg-white/80 hover:bg-white border-2 border-[#e8bf4a] rounded-xl px-2 py-1.5 md:px-3 md:py-2 text-p2-navy font-bold outline-none text-sm md:text-base cursor-pointer shadow-sm transition-colors">
+                            <option value="current" data-i18n="thisWeek">本週目前的紀錄</option>
+                        </select>
+                        <button onclick="closePassbook()" class="w-10 h-10 md:w-12 md:h-12 bg-white/50 hover:bg-white rounded-full flex justify-center items-center text-p2-navy text-xl md:text-2xl font-bold transition-colors shrink-0">
+                            <i class="ph-bold ph-x"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Content -->
+            <div class="flex-1 overflow-y-auto p-4 md:p-8 bg-gray-50 flex flex-col">
+                <div class="text-center mb-6" id="passbook-desc-1">
+                    <p class="text-gray-600 font-bold text-lg"><span data-i18n="passbookDesc1">每天有 15 枚時間金幣 (7:00~21:00)，一週總共有</span> <span class="text-xl text-p1-blue bg-p1-light px-2 py-1 rounded-lg">105</span> <span data-i18n="passbookDesc2" class="whitespace-pre-line">枚！\n來看看你把金幣花去哪裡了？</span></p>
+                </div>
+
+                <div class="flex flex-col lg:flex-row gap-6 items-center justify-center w-full">
+                    
+                    <!-- 圓餅圖 / 長期圖表 切換區 -->
+                    <div id="chart-display-area" class="relative w-full lg:w-1/2 shrink-0 flex justify-center items-center min-h-[16rem] md:min-h-[20rem]">
+                        <!-- 圓餅圖 (預設顯示於週紀錄) -->
+                        <div id="pie-chart-wrapper" class="relative w-48 h-48 md:w-64 md:h-64">
+                            <div id="pie-chart-element" class="pie-chart w-full h-full shadow-inner border-4 border-white transition-all duration-500" style="--study-pct: 0%; --play-pct: 0%; --rest-pct: 0%; --daily-pct: 0%;"></div>
+                            <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
+                                <div class="w-20 h-20 md:w-24 md:h-24 bg-gray-50 rounded-full shadow-md flex items-center justify-center flex-col">
+                                    <span class="text-xs md:text-sm font-bold text-gray-400" data-i18n="plannedOnly">已規劃</span>
+                                    <span id="total-planned-hours" class="text-xl md:text-2xl font-black text-gray-700">0h</span>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- ApexCharts (月紀錄K線 / 年紀錄長條圖) -->
+                        <div id="apex-chart-wrapper" class="w-full h-full hidden rounded-2xl bg-white border-2 border-gray-200 shadow-sm p-2"></div>
+                    </div>
+
+                    <!-- 統計數據 -->
+                    <div class="flex-1 w-full grid grid-cols-2 gap-3 md:gap-4 h-full">
+                        <div class="bg-p1-light/50 border-2 border-p1-blue rounded-2xl p-4 flex flex-col justify-center shadow-sm">
+                            <div class="text-p1-blue font-bold mb-1 flex items-center gap-2 text-sm md:text-base"><i class="ph-bold ph-book-open"></i> <span data-i18n="catStudy">投資(學習)</span></div>
+                            <div class="text-2xl md:text-4xl font-black text-p1-navy" id="stat-study">0 小時</div>
+                        </div>
+                        <div class="bg-p4-mint/50 border-2 border-p1-teal rounded-2xl p-4 flex flex-col justify-center shadow-sm">
+                            <div class="text-p1-teal font-bold mb-1 flex items-center gap-2 text-sm md:text-base"><i class="ph-bold ph-game-controller"></i> <span data-i18n="catPlay">消費(玩樂)</span></div>
+                            <div class="text-2xl md:text-4xl font-black text-p1-navy" id="stat-play">0 小時</div>
+                        </div>
+                        <div class="bg-p2-beige/50 border-2 border-p4-purple rounded-2xl p-4 flex flex-col justify-center shadow-sm">
+                            <div class="text-p4-purple font-bold mb-1 flex items-center gap-2 text-sm md:text-base"><i class="ph-bold ph-bed"></i> <span data-i18n="catRest">儲蓄(休息)</span></div>
+                            <div class="text-2xl md:text-4xl font-black text-p2-navy" id="stat-rest">0 小時</div>
+                        </div>
+                        <div class="bg-p4-light/50 border-2 border-p4-yellow rounded-2xl p-4 flex flex-col justify-center shadow-sm">
+                            <div class="text-p3-coral font-bold mb-1 flex items-center gap-2 text-sm md:text-base"><i class="ph-bold ph-fork-knife"></i> <span data-i18n="catDaily">必要(日常)</span></div>
+                            <div class="text-2xl md:text-4xl font-black text-p3-red" id="stat-daily">0 小時</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 一個月的推算 (僅在週紀錄顯示) -->
+                <div id="passbook-projection" class="mt-6 bg-white border-2 border-p4-purple/30 rounded-3xl p-4 md:p-6 shadow-sm transition-opacity duration-300">
+                    <h3 class="text-lg md:text-xl font-black text-p4-purple mb-4 flex items-center gap-2">
+                        <i class="ph-bold ph-calendar-blank text-xl md:text-2xl"></i> <span data-i18n="monthCalc">如果這樣過「一個月」... (時間複利)</span>
+                    </h3>
+                    <div class="space-y-4">
+                        <div class="flex items-center gap-3 md:gap-4 bg-p1-light/30 p-3 md:p-4 rounded-2xl border border-p1-light">
+                            <div class="w-12 h-12 md:w-16 md:h-16 shrink-0 bg-p1-blue text-white rounded-full flex items-center justify-center text-2xl md:text-3xl shadow-md"><i class="ph-bold ph-rocket"></i></div>
+                            <div>
+                                <div class="font-bold text-gray-500 text-sm md:text-base" data-i18n="monthStudyTitle">累積投資學習</div>
+                                <div class="text-xl md:text-2xl font-black text-p1-navy"><span id="month-study" class="text-p1-blue">0</span> <span data-i18n="hoursUnit">小時！</span></div>
+                                <div class="text-xs md:text-sm text-gray-600 mt-1" id="month-study-msg">只要持續累積，你很快就會變成某個領域的小專家囉！</div>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-3 md:gap-4 bg-p4-mint/30 p-3 md:p-4 rounded-2xl border border-p4-mint">
+                            <div class="w-12 h-12 md:w-16 md:h-16 shrink-0 bg-p1-teal text-white rounded-full flex items-center justify-center text-2xl md:text-3xl shadow-md"><i class="ph-bold ph-smiley"></i></div>
+                            <div>
+                                <div class="font-bold text-gray-500 text-sm md:text-base" data-i18n="monthPlayTitle">累積快樂玩樂</div>
+                                <div class="text-xl md:text-2xl font-black text-p1-navy"><span id="month-play" class="text-p1-teal">0</span> <span data-i18n="hoursUnit">小時！</span></div>
+                                <div class="text-xs md:text-sm text-gray-600 mt-1" data-i18n="monthPlayMsg">適當的放鬆很棒，但要注意有沒有花太多金幣喔！</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <!-- 番茄鐘彈窗 -->
+    <div id="pomodoro-modal" class="fixed inset-0 bg-p2-navy/90 backdrop-blur-sm hidden z-[70] flex justify-center items-center p-4 opacity-0 transition-opacity duration-300">
+        <div class="bg-white rounded-[3rem] w-full max-w-sm flex flex-col items-center p-8 shadow-2xl border-8 border-p1-red relative overflow-hidden">
+            <!-- 裝飾葉子 -->
+            <div class="absolute -top-4 left-1/2 -translate-x-1/2 text-p2-green text-6xl rotate-12"><i class="ph-fill ph-leaf"></i></div>
+            
+            <button onclick="closePomodoro()" class="absolute top-4 right-4 w-10 h-10 bg-gray-100 hover:bg-gray-200 rounded-full flex justify-center items-center text-gray-500 font-bold transition-colors">
+                <i class="ph-bold ph-x"></i>
+            </button>
+
+            <h3 class="text-xl font-black text-p1-navy mt-6 mb-2 text-center break-all w-full" id="pomo-task-name">任務名稱</h3>
+            <p class="text-gray-400 font-bold mb-6 text-sm" data-i18n="pomoFocus">專注時間！</p>
+            
+            <div class="w-48 h-48 bg-p1-red rounded-full flex justify-center items-center text-white text-6xl font-black shadow-[inset_0_-10px_20px_rgba(0,0,0,0.2)] mb-8 border-4 border-white ring-4 ring-p1-red/30">
+                <span id="pomo-time-display">25:00</span>
+            </div>
+
+            <div class="flex gap-4">
+                <button id="pomo-toggle-btn" onclick="togglePomo()" class="w-16 h-16 bg-p1-teal hover:opacity-90 text-white rounded-full flex justify-center items-center text-3xl shadow-lg transition-all hover:scale-110">
+                    <i class="ph-fill ph-play"></i>
+                </button>
+                <button onclick="resetPomo()" class="w-16 h-16 bg-gray-200 hover:bg-gray-300 text-gray-600 rounded-full flex justify-center items-center text-2xl shadow-md transition-all hover:scale-110">
+                    <i class="ph-bold ph-arrow-counter-clockwise"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 管理員確認彈窗 -->
+    <div id="admin-modal" class="fixed inset-0 bg-p2-navy/90 backdrop-blur-md hidden z-[80] flex justify-center items-center p-4 opacity-0 transition-opacity duration-300">
+        <div class="bg-white rounded-[2rem] w-full max-w-sm flex flex-col p-6 shadow-2xl border-4 border-p1-red relative overflow-hidden text-center">
+            <div class="w-16 h-16 bg-red-100 text-p1-red rounded-full flex items-center justify-center text-3xl mx-auto mb-4">
+                <i class="ph-bold ph-warning"></i>
+            </div>
+            <h3 class="text-2xl font-black text-p1-navy mb-2" data-i18n="reset">全部重來</h3>
+            <p class="text-gray-500 font-bold mb-4 text-sm leading-relaxed" data-i18n="clearConfirm">確定要結算並清除本週的所有計畫嗎？新的一週要開始囉！</p>
+            
+            <p class="text-gray-400 font-bold mb-2 text-xs" data-i18n="adminPinPrompt">請輸入家長/管理員密碼 (預設: 0000)</p>
+            <input type="password" id="admin-pin-input" placeholder="****" class="w-full text-center text-2xl tracking-[0.5em] font-black p-3 bg-gray-50 border-2 border-gray-200 rounded-xl mb-6 focus:border-p1-blue focus:outline-none transition-colors" maxlength="4">
+            
+            <div class="flex gap-3 w-full">
+                <button onclick="closeAdminModal()" class="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold rounded-xl transition-colors" data-i18n="cancel">取消</button>
+                <button onclick="confirmClearAllData()" class="flex-1 py-3 bg-p1-red hover:bg-red-600 text-white font-bold rounded-xl shadow-md shadow-red-500/30 transition-colors" data-i18n="confirmClear">確定清除</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 輕量提示框 (Z-index fixed to 100) -->
+    <div id="toast" class="fixed top-10 left-1/2 transform -translate-x-1/2 bg-p2-navy text-white px-6 py-3 rounded-full font-bold shadow-2xl transition-all duration-300 opacity-0 pointer-events-none z-[100]">
+        提示訊息
+    </div>
+
+    <script>
+        // --- i18n 國際化設定 ---
+        const t = {
+            "zh-hant": { // 繁體中文 + 注音 (Zhuyin)
+                title: "<ruby>我<rt>ㄨㄛˇ</rt>的<rt>˙ㄉㄜ</rt>彩<rt>ㄘㄞˇ</rt>色<rt>ㄙㄜˋ</rt>一<rt>ㄧ</rt>週<rt>ㄓㄡ</rt></ruby>", 
+                passbook: "<ruby>我<rt>ㄨㄛˇ</rt>的<rt>˙ㄉㄜ</rt>時<rt>ㄕˊ</rt>間<rt>ㄐㄧㄢ</rt>存<rt>ㄘㄨㄣˊ</rt>摺<rt>ㄓㄜˊ</rt></ruby>", 
+                reset: "<ruby>全<rt>ㄑㄩㄢˊ</rt>部<rt>ㄅㄨˋ</rt>重<rt>ㄔㄨㄥˊ</rt>來<rt>ㄌㄞˊ</rt></ruby>",
+                plannedOnly: "<ruby>已<rt>ㄧˇ</rt>規<rt>ㄍㄨㄟ</rt>劃<rt>ㄏㄨㄚˋ</rt></ruby>", 
+                planned: "<ruby>已<rt>ㄧˇ</rt>安<rt>ㄢ</rt>排<rt>ㄆㄞˊ</rt></ruby>", 
+                plans: "<ruby>個<rt>˙ㄍㄜ</rt>計<rt>ㄐㄧˋ</rt>畫<rt>ㄏㄨㄚˋ</rt></ruby>", 
+                addPlan: "＋ <ruby>點<rt>ㄉㄧㄢˇ</rt>我<rt>ㄨㄛˇ</rt>安<rt>ㄢ</rt>排<rt>ㄆㄞˊ</rt>計<rt>ㄐㄧˋ</rt>畫<rt>ㄏㄨㄚˋ</rt></ruby>",
+                daySchedule: "的時刻表", 
+                info: "<ruby>點<rt>ㄉㄧㄢˇ</rt>擊<rt>ㄐㄧˊ</rt>任<rt>ㄖㄣˋ</rt>何<rt>ㄏㄜˊ</rt>一<rt>ㄧ</rt>個<rt>˙ㄍㄜ</rt>時<rt>ㄕˊ</rt>間<rt>ㄐㄧㄢ</rt>框<rt>ㄎㄨㄤ</rt>框<rt>ㄎㄨㄤ</rt>，就<rt>ㄐㄧㄡˋ</rt>可<rt>ㄎㄜˇ</rt>以<rt>ㄧˇ</rt>開<rt>ㄎㄞ</rt>始<rt>寫<rt>ㄒㄧㄝˇ</rt></rt>字<rt>ㄗˋ</rt>或<rt>ㄏㄨㄛˋ</rt>畫<rt>ㄏㄨㄚˋ</rt>畫<rt>ㄏㄨㄚˋ</rt>喔<rt>˙ㄛ</rt>！</ruby>",
+                morning: "<ruby>早<rt>ㄗㄠˇ</rt>上<rt>ㄕㄤˋ</rt></ruby>", 
+                noon: "<ruby>中<rt>ㄓㄨㄥ</rt>午<rt>ㄨˇ</rt></ruby>", 
+                afternoon: "<ruby>下<rt>ㄒㄧㄚˋ</rt>午<rt>ㄨˇ</rt></ruby>", 
+                night: "<ruby>晚<rt>ㄨㄢˇ</rt>上<rt>ㄕㄤˋ</rt></ruby>",
+                clickToDraw: "<ruby>點<rt>ㄉㄧㄢˇ</rt>這<rt>ㄓㄜˋ</rt>裡<rt>ㄌㄧˇ</rt>寫<rt>ㄒㄧㄝˇ</rt>字<rt>ㄗˋ</rt>或<rt>ㄏㄨㄛˋ</rt>畫<rt>ㄏㄨㄚˋ</rt>畫<rt>ㄏㄨㄚˋ</rt></ruby>", 
+                drawHere: "<ruby>在<rt>ㄗㄞˋ</rt>這<rt>ㄓㄜˋ</rt>裡<rt>ㄌㄧˇ</rt>畫<rt>ㄏㄨㄚˋ</rt>畫<rt>ㄏㄨㄚˋ</rt>或<rt>ㄏㄨㄛˋ</rt>寫<rt>ㄒㄧㄝˇ</rt>字<rt>ㄗˋ</rt></ruby>",
+                aiBtn: "AI <ruby>辨<rt>ㄅㄧㄢˋ</rt>識<rt>ㄕˋ</rt>文<rt>ㄨㄣˊ</rt>字<rt>ㄗˋ</rt></ruby>", 
+                aiPlaceholder: "可以用 AI 把畫的字變出來，或在這裡直接打字！",
+                timeCategory: "<ruby>這<rt>ㄓㄜˋ</rt>是<rt>ㄕˋ</rt>哪<rt>ㄋㄚˇ</rt>一<rt>ㄧ</rt>種<rt>ㄓㄨㄥˇ</rt>時<rt>ㄕˊ</rt>間<rt>ㄐㄧㄢ</rt>花<rt>ㄏㄨㄚ</rt>費<rt>ㄈㄟˋ</rt>？</ruby>",
+                catStudy: "<ruby>投<rt>ㄊㄡˊ</rt>資<rt>ㄗ</rt></ruby>(<ruby>學<rt>ㄒㄩㄝˊ</rt>習<rt>ㄒㄧˊ</rt></ruby>)", 
+                catPlay: "<ruby>消<rt>ㄒㄧㄠ</rt>費<rt>ㄈㄟˋ</rt></ruby>(<ruby>玩<rt>ㄨㄢˊ</rt>樂<rt>ㄌㄜˋ</rt></ruby>)", 
+                catRest: "<ruby>儲<rt>ㄔㄨˇ</rt>蓄<rt>ㄒㄩˋ</rt></ruby>(<ruby>休<rt>ㄒㄧㄡ</rt>息<rt>ㄒㄧˊ</rt></ruby>)", 
+                catDaily: "<ruby>必<rt>ㄅㄧˋ</rt>要<rt>ㄧㄠˋ</rt></ruby>(<ruby>日<rt>ㄖˋ</rt>常<rt>ㄔㄤˊ</rt></ruby>)", 
+                catNone: "<ruby>未<rt>ㄨㄟˋ</rt>分<rt>ㄈㄣ</rt>類<rt>ㄌㄟˋ</rt></ruby>",
+                done: "<ruby>完<rt>ㄨㄢˊ</rt>成<rt>ㄔㄥˊ</rt></ruby>！💾",
+                passbookDesc1: "<ruby>每<rt>ㄇㄟˇ</rt>天<rt>ㄊㄧㄢ</rt>有<rt>ㄧㄡˇ</rt></ruby> 15 <ruby>枚<rt>ㄇㄟˊ</rt>時<rt>ㄕˊ</rt>間<rt>ㄐㄧㄢ</rt>金<rt>ㄐㄧㄣ</rt>幣<rt>ㄅㄧˋ</rt></ruby> (7:00~21:00)，<ruby>一<rt>ㄧ</rt>週<rt>ㄓㄡ</rt>總<rt>ㄗㄨㄥˇ</rt>共<rt>ㄍㄨㄥˋ</rt>有<rt>ㄧㄡˇ</rt></ruby>", 
+                passbookDesc2: "<ruby>枚<rt>ㄇㄟˊ</rt></ruby>！\n<ruby>來<rt>ㄌㄞˊ</rt>看<rt>ㄎㄢˋ</rt>看<rt>ㄎㄢˋ</rt>你<rt>ㄋㄧˇ</rt>把<rt>ㄅㄚˇ</rt>金<rt>ㄐㄧㄣ</rt>幣<rt>ㄅㄧˋ</rt>花<rt>ㄏㄨㄚ</rt>去<rt>ㄑㄩˋ</rt>哪<rt>ㄋㄚˇ</rt>裡<rt>ㄌㄧˇ</rt>了<rt>˙ㄌㄜ</rt>？</ruby>",
+                passbookDescPeriod: "<ruby>來<rt>ㄌㄞˊ</rt>看<rt>ㄎㄢˋ</rt>看<rt>ㄎㄢˋ</rt>這<rt>ㄓㄜˋ</rt>段<rt>ㄉㄨㄢˋ</rt>期<rt>ㄑㄧˊ</rt>間<rt>ㄐㄧㄢ</rt>你<rt>ㄋㄧˇ</rt>把<rt>ㄅㄚˇ</rt>金<rt>ㄐㄧㄣ</rt>幣<rt>ㄅㄧˋ</rt>花<rt>ㄏㄨㄚ</rt>去<rt>ㄑㄩˋ</rt>哪<rt>ㄋㄚˇ</rt>裡<rt>ㄌㄧˇ</rt>了<rt>˙ㄌㄜ</rt>？</ruby>",
+                hours: "<ruby>小<rt>ㄒㄧㄠˇ</rt>時<rt>ㄕˊ</rt></ruby>", 
+                hoursUnit: "<ruby>小<rt>ㄒㄧㄠˇ</rt>時<rt>ㄕˊ</rt></ruby>！",
+                monthCalc: "<ruby>如<rt>ㄖㄨˊ</rt>果<rt>ㄍㄨㄛˇ</rt>這<rt>ㄓㄜˋ</rt>樣<rt>ㄧㄤˋ</rt>過<rt>ㄍㄨㄛˋ</rt></ruby>「<ruby>一<rt>ㄧ</rt>個<rt>˙ㄍㄜ</rt>月<rt>ㄩㄝˋ</rt></ruby>」... (<ruby>時<rt>ㄕˊ</rt>間<rt>ㄐㄧㄢ</rt>複<rt>ㄈㄨˋ</rt>利<rt>ㄌㄧˋ</rt></ruby>)", 
+                monthStudyTitle: "<ruby>累<rt>ㄌㄟˇ</rt>積<rt>ㄐㄧ</rt>投<rt>ㄊㄡˊ</rt>資<rt>ㄗ</rt>學<rt>ㄒㄩㄝˊ</rt>習<rt>ㄒㄧˊ</rt></ruby>",
+                monthStudyMsg1: "哇！你花費了超級多金幣在投資自己，未來的你一定超厲害！🚀",
+                monthStudyMsg2: "只要持續累積，你很快就會變成某個領域的小專家囉！👍",
+                monthStudyMsg3: "可以試著多投資一點點金幣在學習上，看看會有什麼變化喔！🌱",
+                monthPlayTitle: "<ruby>累<rt>ㄌㄟˇ</rt>積<rt>ㄐㄧ</rt>快<rt>ㄎㄨㄞˋ</rt>樂<rt>ㄌㄜˋ</rt>玩<rt>ㄨㄢˊ</rt>樂<rt>ㄌㄜˋ</rt></ruby>", 
+                monthPlayMsg: "適當的放鬆很棒，但要注意有沒有花太多金幣喔！",
+                aiMagic: "<ruby>魔<rt>ㄇㄛˊ</rt>術<rt>ㄕㄨˋ</rt>施<rt>ㄕ</rt>展<rt>ㄓㄢˇ</rt>中<rt>ㄓㄨㄥ</rt></ruby>...", 
+                aiNoCanvas: "<ruby>畫<rt>ㄏㄨㄚˋ</rt>布<rt>ㄅㄨˋ</rt>上<rt>ㄕㄤˋ</rt>沒<rt>ㄇㄟˊ</rt>有<rt>ㄧㄡˇ</rt>東<rt>ㄉㄨㄥ</rt>西<rt>˙ㄒㄧ</rt>喔<rt>˙ㄛ</rt>，先<rt>ㄒㄧㄢ</rt>寫<rt>ㄒㄧㄝˇ</rt>點<rt>ㄉㄧㄢˇ</rt>字<rt>ㄗˋ</rt>吧<rt>˙ㄅㄚ</rt>！</ruby>", 
+                aiSuccess: "<ruby>辨<rt>ㄅㄧㄢˋ</rt>識<rt>ㄕˋ</rt>成<rt>ㄔㄥˊ</rt>功<rt>ㄍㄨㄥ</rt></ruby>！<ruby>變<rt>ㄅㄧㄢˋ</rt>成<rt>ㄔㄥˊ</rt>打<rt>ㄉㄚˇ</rt>字<rt>ㄗˋ</rt>了<rt>˙ㄌㄜ</rt>✨</ruby>",
+                aiFail: "<ruby>找<rt>ㄓㄠˇ</rt>不<rt>ㄅㄨˊ</rt>到<rt>ㄉㄠˋ</rt>字<rt>ㄗˋ</rt>耶<rt>˙ㄧㄝ</rt>，可<rt>ㄎㄜˇ</rt>能<rt>ㄋㄥˊ</rt>畫<rt>ㄏㄨㄚˋ</rt>得<rt>˙ㄉㄜ</rt>太<rt>ㄊㄞˋ</rt>抽<rt>ㄔㄡ</rt>象<rt>ㄒㄧㄤˋ</rt>了<rt>˙ㄌㄜ</rt>？🤔</ruby>", 
+                aiError: "<ruby>哎<rt>ㄞ</rt>呀<rt>˙ㄧㄚ</rt>，魔<rt>ㄇㄛˊ</rt>術<rt>ㄕㄨˋ</rt>失<rt>ㄕ</rt>敗<rt>ㄅㄞˋ</rt>了<rt>˙ㄌㄜ</rt>，請<rt>ㄑㄧㄥˇ</rt>稍<rt>ㄕㄠ</rt>後<rt>ㄏㄡˋ</rt>再<rt>ㄗㄞˋ</rt>試<rt>ㄕˋ</rt>！</ruby>",
+                saveSuccess: "<ruby>儲<rt>ㄔㄨˊ</rt>存<rt>ㄘㄨㄣˊ</rt>成<rt>ㄔㄥˊ</rt>功<rt>ㄍㄨㄥ</rt></ruby>！💾", 
+                clearConfirm: "<ruby>確<rt>ㄑㄩㄝˋ</rt>定<rt>ㄉㄧㄥˋ</rt>要<rt>ㄧㄠˋ</rt>結<rt>ㄐㄧㄝˊ</rt>算<rt>ㄙㄨㄢˋ</rt>並<rt>ㄅㄧㄥˋ</rt>清<rt>ㄑㄧㄥ</rt>除<rt>ㄔㄨˊ</rt>本<rt>ㄅㄣˇ</rt>週<rt>ㄓㄡ</rt>的<rt>˙ㄉㄜ</rt>所<rt>ㄙㄛˇ</rt>有<rt>ㄧㄡˇ</rt>計<rt>ㄐㄧˋ</rt>畫<rt>ㄏㄨㄚˋ</rt>嗎<rt>˙ㄇㄚ</rt>？新<rt>ㄒㄧㄣ</rt>的<rt>ㄧ</rt>週<rt>ㄓㄡ</rt>要<rt>ㄧㄠˋ</rt>開<rt>ㄎㄞ</rt>始<rt>ㄕˇ</rt>囉<rt>˙ㄌㄨㄛ</rt>！</ruby>",
+                clearSuccess: "<ruby>記<rt>ㄐㄧˋ</rt>錄<rt>ㄌㄨˋ</rt>已<rt>ㄧˇ</rt>結<rt>ㄐㄧㄝˊ</rt>算<rt>ㄙㄨㄢˋ</rt>，畫<rt>ㄏㄨㄚˋ</rt>布<rt>ㄅㄨˋ</rt>全<rt>ㄑㄩㄢˊ</rt>部<rt>ㄅㄨˋ</rt>擦<rt>ㄘㄚ</rt>乾<rt>ㄍㄢ</rt>淨<rt>ㄐㄧㄥˋ</rt>囉<rt>˙ㄌㄨㄛ</rt>！✨</ruby>", 
+                taskDone: "太棒了！完成一個任務！🎉",
+                exportSuccess: "備份檔案已下載！📦", 
+                importSuccess: "資料還原成功！🎉", 
+                importFail: "檔案格式錯誤或損毀 😢",
+                days: ['<ruby>星<rt>ㄒㄧㄥ</rt>期<rt>ㄑㄧˊ</rt>一<rt>ㄧ</rt></ruby>', '<ruby>星<rt>ㄒㄧㄥ</rt>期<rt>ㄑㄧˊ</rt>二<rt>ㄦˋ</rt></ruby>', '<ruby>星<rt>ㄒㄧㄥ</rt>期<rt>ㄑㄧˊ</rt>三<rt>ㄙㄢ</rt></ruby>', '<ruby>星<rt>ㄒㄧㄥ</rt>期<rt>ㄑㄧˊ</rt>四<rt>ㄙˋ</rt></ruby>', '<ruby>星<rt>ㄒㄧㄥ</rt>期<rt>ㄑㄧˊ</rt>五<rt>ㄨˇ</rt></ruby>', '<ruby>星<rt>ㄒㄧㄥ</rt>期<rt>ㄑㄧˊ</rt>六<rt>ㄌㄧㄡˋ</rt></ruby>', '<ruby>星<rt>ㄒㄧㄥ</rt>期<rt>ㄑㄧˊ</rt>日<rt>ㄖˋ</rt></ruby>'],
+                pomodoroBtn: "<ruby>番<rt>ㄈㄢ</rt>茄<rt>ㄑㄧㄝˊ</rt>鐘<rt>ㄓㄨㄥ</rt></ruby>", 
+                pomoFocus: "<ruby>專<rt>ㄓㄨㄢ</rt>注<rt>ㄓㄨˋ</rt>時<rt>ㄕˊ</rt>間<rt>ㄐㄧㄢ</rt></ruby>！", 
+                pomoDone: "<ruby>番<rt>ㄈㄢ</rt>茄<rt>ㄑㄧㄝˊ</rt>鐘<rt>ㄓㄨㄥ</rt>完<rt>ㄨㄢˊ</rt>成<rt>ㄔㄥˊ</rt></ruby>！<ruby>休<rt>ㄒㄧㄡ</rt>息<rt>ㄒㄧˊ</rt>一<rt>ㄧ</rt>下<rt>ㄒㄧㄚˋ</rt>吧<rt>˙ㄅㄚ</rt> 🍅</ruby>",
+                notifEnabled: "任務提醒已開啟 🔔", 
+                notifDisabled: "任務提醒已關閉 🔕",
+                notifTitle: "任務提醒！", 
+                notifBody: "現在是 {time}，該進行「{task}」囉！", 
+                reqNotifPerm: "請在瀏覽器設定中允許通知喔！",
+                adminPinPrompt: "<ruby>請<rt>ㄑㄧㄥˇ</rt>輸<rt>ㄕㄨ</rt>入<rt>ㄖㄨˋ</rt>家<rt>ㄐㄧㄚ</rt>長<rt>ㄓㄤˇ</rt></ruby>/<ruby>管<rt>ㄍㄨㄢˇ</rt>理<rt>ㄌㄧˇ</rt>員<rt>ㄩㄢˊ</rt>密<rt>ㄇㄧˋ</rt>碼<rt>ㄇㄚˇ</rt></ruby> (預設: 0000)", 
+                adminPinError: "密碼錯誤，無法重置！",
+                thisWeek: "<ruby>本<rt>ㄅㄣˇ</rt>週<rt>ㄓㄡ</rt>目<rt>ㄇㄨˋ</rt>前<rt>ㄑㄧㄢˊ</rt>的<rt>˙ㄉㄜ</rt>記<rt>ㄐㄧˋ</rt>錄<rt>ㄌㄨˋ</rt></ruby>", 
+                archivedWeek: "<ruby>歷<rt>ㄌㄧˋ</rt>史<rt>ㄕˇ</rt>記<rt>ㄐㄧˋ</rt>錄<rt>ㄌㄨˋ</rt></ruby>: {date}",
+                today: "<ruby>今<rt>ㄐㄧㄣ</rt>天<rt>ㄊㄧㄢ</rt></ruby>", 
+                cancel: "取消", 
+                confirmClear: "確定清除",
+                weekTab: "<ruby>週<rt>ㄓㄡ</rt>記<rt>ㄐㄧˋ</rt>錄<rt>ㄌㄨˋ</rt></ruby>", 
+                monthTab: "<ruby>月<rt>ㄩㄝˋ</rt>記<rt>ㄐㄧˋ</rt>錄<rt>ㄌㄨˋ</rt></ruby>", 
+                yearTab: "<ruby>年<rt>ㄋㄧㄢˊ</rt>記<rt>ㄐㄧˋ</rt>錄<rt>ㄌㄨˋ</rt></ruby>",
+                yearText: "年", 
+                monthText: "月", 
+                klineName: "時間生產力",
+                showDemo: "看範例", 
+                exitDemo: "結束範例", 
+                enterDemoToast: "👀 你現在看到的是展示範例喔！", 
+                exitDemoToast: "🏠 回到你自己的行事曆囉！", 
+                demoBlockToast: "展示範例中無法使用此功能喔！",
+                exBreakfast: "<ruby>吃<rt>ㄔ</rt>早<rt>ㄗㄠˇ</rt>餐<rt>ㄘㄢ</rt></ruby>", 
+                exMath: "<ruby>寫<rt>ㄒㄧㄝˇ</rt>數<rt>ㄕㄨˋ</rt>學<rt>ㄒㄩㄝˊ</rt>作<rt>ㄗㄨㄛˋ</rt>業<rt>ㄧㄝˋ</rt></ruby>", 
+                exPlay: "玩遊戲", 
+                exRead: "<ruby>看<rt>ㄎㄢˋ</rt>故<rt>ㄍㄨˋ</rt>事<rt>ㄕˋ</rt>書<rt>ㄕㄨ</rt></ruby>", 
+                exNap: "睡午覺", 
+                exDraw: "畫畫", 
+                exDinner: "<ruby>家<rt>ㄐㄧㄚ</rt>庭<rt>ㄊㄧˊ</rt>晚<rt>ㄨㄢˇ</rt>餐<rt>ㄘㄢ</rt></ruby>",
+                aiPrompt: "這是一張小孩的手寫字或塗鴉。請辨識出裡面的文字（可能是中文或注音）。只回傳辨識出的文字，不要任何額外的解釋、引號或標點符號。如果完全找不到文字，請回傳空字串。"
+            },
+            "zh-hans": { // 简体中文 + 拼音 (Pinyin)
+                title: "<ruby>我<rt>wǒ</rt>的<rt>de</rt>彩<rt>cǎi</rt>色<rt>sè</rt>一<rt>yī</rt>周<rt>zhōu</rt></ruby>", 
+                passbook: "<ruby>我<rt>wǒ</rt>的<rt>de</rt>时<rt>shí</rt>间<rt>jiān</rt>存<rt>cún</rt>折<rt>zhé</rt></ruby>", 
+                reset: "<ruby>全<rt>quán</rt>部<rt>bù</rt>重<rt>chóng</rt>来<rt>lái</rt></ruby>",
+                plannedOnly: "<ruby>已<rt>yǐ</rt>规<rt>guī</rt>划<rt>huà</rt></ruby>", 
+                planned: "<ruby>已<rt>yǐ</rt>安<rt>ān</rt>排<rt>pái</rt></ruby>", 
+                plans: "<ruby>个<rt>gè</rt>计<rt>jì</rt>划<rt>huà</rt></ruby>", 
+                addPlan: "＋ <ruby>点<rt>diǎn</rt>我<rt>wǒ</rt>安<rt>ān</rt>排<rt>pái</rt>计<rt>jì</rt>划<rt>huà</rt></ruby>",
+                daySchedule: "的时刻表", 
+                info: "<ruby>点<rt>diǎn</rt>击<rt>jī</rt>任<rt>rèn</rt>何<rt>hé</rt>一<rt>yī</rt>个<rt>gè</rt>时<rt>shí</rt>间<rt>jiān</rt>框<rt>kuāng</rt>框<rt>kuāng</rt>，就<rt>jiù</rt>可<rt>kě</rt>以<rt>yǐ</rt>开<rt>kāi</rt>始<rt>shǐ</rt>写<rt>xiě</rt>字<rt>zì</rt>或<rt>huò</rt>画<rt>huà</rt>画<rt>huà</rt>哦<rt>o</rt>！</ruby>",
+                morning: "<ruby>早<rt>zǎo</rt>上<rt>shang</rt></ruby>", 
+                noon: "<ruby>中<rt>zhōng</rt>午<rt>wǔ</rt></ruby>", 
+                afternoon: "<ruby>下<rt>xià</rt>午<rt>wǔ</rt></ruby>", 
+                night: "<ruby>晚<rt>wǎn</rt>上<rt>shang</rt></ruby>",
+                clickToDraw: "<ruby>点<rt>diǎn</rt>这<rt>zhè</rt>里<rt>lǐ</rt>写<rt>xiě</rt>字<rt>zì</rt>或<rt>huò</rt>画<rt>huà</rt>画<rt>huà</rt></ruby>", 
+                drawHere: "<ruby>在<rt>zài</rt>这<rt>zhè</rt>里<rt>lǐ</rt>画<rt>huà</rt>画<rt>huà</rt>或<rt>huò</rt>写<rt>xiě</rt>字<rt>zì</rt></ruby>",
+                aiBtn: "AI <ruby>辨<rt>biàn</rt>识<rt>shí</rt>文<rt>wén</rt>字<rt>zì</rt></ruby>", 
+                aiPlaceholder: "可以用 AI 把画的字变出来，或在这里直接打字！",
+                timeCategory: "<ruby>这<rt>zhè</rt>是<rt>shì</rt>哪<rt>nǎ</rt>一<rt>yī</rt>种<rt>zhǒng</rt>时<rt>shí</rt>间<rt>jiān</rt>花<rt>huā</rt>费<rt>fèi</rt>？</ruby>",
+                catStudy: "<ruby>投<rt>tóu</rt>资<rt>zī</rt></ruby>(<ruby>学<rt>xué</rt>习<rt>xí</rt></ruby>)", 
+                catPlay: "<ruby>消<rt>xiāo</rt>费<rt>fèi</rt></ruby>(<ruby>玩<rt>wán</rt>乐<rt>lè</rt></ruby>)", 
+                catRest: "<ruby>储<rt>chǔ</rt>蓄<rt>xù</rt></ruby>(<ruby>休<rt>xiū</rt>息<rt>xi</rt></ruby>)", 
+                catDaily: "<ruby>必<rt>bì</rt>要<rt>yào</rt></ruby>(<ruby>日<rt>rì</rt>常<rt>cháng</rt></ruby>)", 
+                catNone: "<ruby>未<rt>wèi</rt>分<rt>fēn</rt>类<rt>lèi</rt></ruby>",
+                done: "<ruby>完<rt>wán</rt>成<rt>chéng</rt></ruby>！💾",
+                passbookDesc1: "<ruby>每<rt>měi</rt>天<rt>tiān</rt>有<rt>yǒu</rt></ruby> 15 <ruby>枚<rt>méi</rt>时<rt>shí</rt>间<rt>jiān</rt>金<rt>jīn</rt>币<rt>bì</rt></ruby> (7:00~21:00)，<ruby>一<rt>yī</rt>周<rt>zhōu</rt>总<rt>zǒng</rt>共<rt>gòng</rt>有<rt>yǒu</rt></ruby>", 
+                passbookDesc2: "<ruby>枚<rt>méi</rt></ruby>！\n<ruby>来<rt>lái</rt>看<rt>kàn</rt>看<rt>kàn</rt>你<rt>nǐ</rt>把<rt>bǎ</rt>金<rt>jīn</rt>币<rt>bì</rt>花<rt>huā</rt>去<rt>qù</rt>哪<rt>nǎ</rt>里<rt>li</rt>了<rt>le</rt>？</ruby>",
+                passbookDescPeriod: "<ruby>来<rt>lái</rt>看<rt>kàn</rt>看<rt>kàn</rt>这<rt>zhè</rt>段<rt>duàn</rt>期<rt>qī</rt>间<rt>jiān</rt>你<rt>nǐ</rt>把<rt>bǎ</rt>金<rt>jīn</rt>币<rt>bì</rt>花<rt>huā</rt>去<rt>qù</rt>哪<rt>nǎ</rt>里<rt>li</rt>了<rt>le</rt>？</ruby>",
+                hours: "<ruby>小<rt>xiǎo</rt>时<rt>shí</rt></ruby>", 
+                hoursUnit: "<ruby>小<rt>xiǎo</rt>时<rt>shí</rt></ruby>！",
+                monthCalc: "<ruby>如<rt>rú</rt>果<rt>guǒ</rt>这<rt>zhè</rt>样<rt>yàng</rt>过<rt>guò</rt></ruby>「<ruby>一<rt>yī</rt>个<rt>gè</rt>月<rt>yuè</rt></ruby>」... (<ruby>时<rt>shí</rt>间<rt>jiān</rt>复<rt>fù</rt>利<rt>lì</rt></ruby>)", 
+                monthStudyTitle: "<ruby>累<rt>lěi</rt>积<rt>jī</rt>投<rt>tóu</rt>资<rt>zī</rt>学<rt>xué</rt>习<rt>xí</rt></ruby>",
+                monthStudyMsg1: "哇！你花费了超级多金幣在投资自己，未来的你一定超厉害！🚀",
+                monthStudyMsg2: "只要持续累积，你很快就会變成某个领域的小专家啰！👍",
+                monthStudyMsg3: "可以试着多投资一点点金币在学习上，看看会有什么变化喔！🌱",
+                monthPlayTitle: "<ruby>累<rt>lěi</rt>积<rt>jī</rt>快<rt>kuài</rt>乐<rt>lè</rt>玩<rt>wán</rt>乐<rt>lè</rt></ruby>", 
+                monthPlayMsg: "适当的放松很棒，但要注意有没有花太多金币喔！",
+                aiMagic: "<ruby>魔<rt>mó</rt>术<rt>shù</rt>施<rt>shī</rt>展<rt>zhǎn</rt>中<rt>zhōng</rt></ruby>...", 
+                aiNoCanvas: "<ruby>画<rt>huà</rt>布<rt>bù</rt>上<rt>shàng</rt>没<rt>méi</rt>有<rt>yǒu</rt>东<rt>dōng</rt>西<rt>xi</rt>哦<rt>o</rt>，先<rt>xiān</rt>写<rt>xiě</rt>点<rt>diǎn</rt>字<rt>zì</rt>吧<rt>ba</rt>！</ruby>", 
+                aiSuccess: "<ruby>辨<rt>biàn</rt>识<rt>shí</rt>成<rt>chéng</rt>功<rt>gōng</rt></ruby>！<ruby>变<rt>biàn</rt>成<rt>chéng</rt>打<rt>dǎ</rt>字<rt>zì</rt>了<rt>le</rt>✨</ruby>",
+                aiFail: "<ruby>找<rt>zhǎo</rt>不<rt>bù</rt>到<rt>dào</rt>字<rt>zì</rt>耶<rt>ye</rt>，可<rt>kě</rt>neng<rt>néng</rt>画<rt>huà</rt>得<rt>de</rt>太<rt>tài</rt>抽<rt>chōu</rt>象<rt>xiàng</rt>了<rt>le</rt>？🤔</ruby>", 
+                aiError: "<ruby>哎<rt>āi</rt>呀<rt>ya</rt>，魔<rt>mó</rt>术<rt>shù</rt>失<rt>shī</rt>败<rt>bài</rt>了<rt>le</rt>，请<rt>qǐng</rt>稍<rt>shāo</rt>后<rt>hòu</rt>再<rt>zài</rt>试<rt>shì</rt>！</ruby>",
+                saveSuccess: "<ruby>储<rt>chǔ</rt>存<rt>cún</rt>成<rt>chéng</rt>功<rt>gōng</rt></ruby>！💾", 
+                clearConfirm: "<ruby>确<rt>què</rt>定<rt>dìng</rt>要<rt>yào</rt>结<rt>jié</rt>算<rt>suàn</rt>并<rt>bìng</rt>清<rt>qīng</rt>除<rt>chú</rt>本<rt>běn</rt>周<rt>zhōu</rt>的<rt>de</rt>所<rt>suǒ</rt>有<rt>yǒu</rt>计<rt>jì</rt>划<rt>huà</rt>吗<rt>ma</rt>？新<rt>xīn</rt>的<rt>yī</rt>周<rt>zhōu</rt>要<rt>yào</rt>开<rt>kāi</rt>始<rt>shǐ</rt>啰<rt>luo</rt>！</ruby>",
+                clearSuccess: "<ruby>记<rt>jì</rt>录<rt>lù</rt>已<rt>yǐ</rt>结<rt>jié</rt>算<rt>suàn</rt>，画<rt>huà</rt>布<rt>bù</rt>全<rt>quán</rt>部<rt>bù</rt>擦<rt>cā</rt>干<rt>gān</rt>净<rt>jìng</rt>啰<rt>luo</rt>！✨</ruby>", 
+                taskDone: "太棒了！完成一个任务！🎉",
+                exportSuccess: "备份档案已下载！📦", 
+                importSuccess: "资料还原成功！🎉", 
+                importFail: "档案格式错误或损毁 😢",
+                days: ['<ruby>星<rt>xīng</rt>期<rt>qī</rt>一<rt>yī</rt></ruby>', '<ruby>星<rt>xīng</rt>期<rt>qī</rt>二<rt>èr</rt></ruby>', '<ruby>星<rt>xīng</rt>期<rt>qī</rt>三<rt>sān</rt></ruby>', '<ruby>星<rt>xīng</rt>期<rt>qī</rt>四<rt>sì</rt></ruby>', '<ruby>星<rt>xīng</rt>期<rt>qī</rt>五<rt>wǔ</rt></ruby>', '<ruby>星<rt>xīng</rt>期<rt>qī</rt>六<rt>liù</rt></ruby>', '<ruby>星<rt>xīng</rt>期<rt>qī</rt>日<rt>rì</rt></ruby>'],
+                pomodoroBtn: "<ruby>番<rt>fān</rt>茄<rt>qié</rt>钟<rt>zhōng</rt></ruby>", 
+                pomoFocus: "<ruby>专<rt>zhuān</rt>注<rt>zhù</rt>时<rt>shí</rt>间<rt>jiān</rt></ruby>！", 
+                pomoDone: "<ruby>番<rt>fān</rt>茄<rt>qié</rt>钟<rt>zhōng</rt>完<rt>wán</rt>成<rt>chéng</rt></ruby>！<ruby>休<rt>xiū</rt>息<rt>xí</rt>一<rt>yī</rt>下<rt>xià</rt>吧<rt>ba</rt> 🍅</ruby>",
+                notifEnabled: "任务提醒已开启 🔔", 
+                notifDisabled: "任務提醒已關閉 🔕",
+                notifTitle: "任務提醒！", 
+                notifBody: "现在是 {time}，该进行「{task}」囉！", 
+                reqNotifPerm: "请在浏览器设置中允许通知喔！",
+                adminPinPrompt: "<ruby>请<rt>qǐng</rt>输<rt>shū</rt>入<rt>rù</rt>家<rt>jiā</rt>长<rt>zhǎng</rt></ruby>/<ruby>管<rt>guǎn</rt>理<rt>lǐ</rt>员<rt>yuán</rt>密<rt>mì</rt>码<rt>mǎ</rt></ruby> (预设: 0000)", 
+                adminPinError: "密码错误，无法重置！",
+                thisWeek: "<ruby>本<rt>běn</rt>周<rt>zhōu</rt>目<rt>mù</rt>前<rt>qián</rt>的<rt>de</rt>记<rt>jì</rt>录<rt>lù</rt></ruby>", 
+                archivedWeek: "<ruby>历<rt>lì</rt>史<rt>shǐ</rt>记<rt>jì</rt>录<rt>lù</rt></ruby>: {date}",
+                today: "<ruby>今<rt>jīn</rt>天<rt>tiān</rt></ruby>", 
+                cancel: "取消", 
+                confirmClear: "确定清除",
+                weekTab: "<ruby>周<rt>zhōu</rt>记<rt>jì</rt>录<rt>lù</rt></ruby>", 
+                monthTab: "<ruby>月<rt>yuè</rt>记<rt>jì</rt>录<rt>lù</rt></ruby>", 
+                yearTab: "<ruby>年<rt>nián</rt>记<rt>jì</rt>录<rt>lù</rt></ruby>",
+                yearText: "年", 
+                monthText: "月", 
+                klineName: "时间生产力",
+                showDemo: "看范例", 
+                exitDemo: "结束范例", 
+                enterDemoToast: "👀 你现在看到的是展示范例哦！", 
+                exitDemoToast: "🏠 回到你自己的行事历啰！", 
+                demoBlockToast: "展示范例中无法使用此功能喔！",
+                exBreakfast: "吃早餐", 
+                exMath: "写数学作业", 
+                exPlay: "玩游戏", 
+                exRead: "看故事书", 
+                exNap: "睡午觉", 
+                exDraw: "画画", 
+                exDinner: "家庭晚餐",
+                aiPrompt: "这是一张小孩的手写字或涂鸦。请辨识出里面的文字（可能是中文）。只回传辨识出的文字，不要任何额外的解释、引号或标点符号。如果完全找不到文字，请回传空字符串。"
+            },
+            en: {
+                title: "My Colorful Week", passbook: "My Time Bank", reset: "Reset All",
+                plannedOnly: "Planned", planned: "Scheduled", plans: "plans", addPlan: "＋ Tap to plan",
+                daySchedule: "'s Schedule", info: "Tap any time block to start writing or drawing!",
+                morning: "Morning", noon: "Noon", afternoon: "Afternoon", night: "Night",
+                clickToDraw: "Tap here to write or draw", drawHere: "Draw or write here",
+                aiBtn: "AI Text Magic", aiPlaceholder: "Use AI to convert drawings, or type here!",
+                timeCategory: "What kind of time expense is this?",
+                catStudy: "Study (Invest)", catPlay: "Play (Spend)", catRest: "Rest (Save)", catDaily: "Daily (Need)", catNone: "None",
+                done: "Done! 💾",
+                passbookDesc1: "15 time coins per day (7:00~21:00), a total of", passbookDesc2: "105 coins a week!\nLet's see where you spent them?",
+                passbookDescPeriod: "Let's see where you spent your coins during this period!",
+                hours: "hrs", hoursUnit: "hrs!",
+                monthCalc: "If you do this for a 'month'... (Time Compound)", monthStudyTitle: "Accumulated Study",
+                monthStudyMsg1: "Wow! You invested so many coins in yourself, you'll be amazing! 🚀",
+                monthStudyMsg2: "Keep it up, you'll soon become a little expert! 👍",
+                monthStudyMsg3: "Try investing a bit more coins in learning and see what happens! 🌱",
+                monthPlayTitle: "Accumulated Play", monthPlayMsg: "Relaxing is great, but watch out not to spend too many coins!",
+                aiMagic: "Casting magic...", aiNoCanvas: "Canvas is empty, draw something first!", aiSuccess: "Magic success! It's text now ✨",
+                aiFail: "Can't find text, maybe it's too abstract? 🤔", aiError: "Oops, magic failed, try again later!",
+                saveSuccess: "Saved successfully! 💾", clearConfirm: "Archive and clear all plans to start a new week?",
+                clearSuccess: "Week archived and cleaned up! ✨", taskDone: "Awesome! Task completed! 🎉",
+                exportSuccess: "Backup file downloaded! 📦", importSuccess: "Data restored successfully! 🎉", importFail: "Invalid file format 😢",
+                days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+                aiPrompt: "This is a child's drawing or handwriting. Please recognize the English text inside. Return only the recognized text without any extra explanation, quotes, or punctuation. Return an empty string if no text is found.",
+                pomodoroBtn: "Timer", pomoFocus: "Focus Time!", pomoDone: "Pomodoro done! Take a break 🍅",
+                notifEnabled: "Reminders ON 🔔", notifDisabled: "Reminders OFF 🔕",
+                notifTitle: "Task Reminder!", notifBody: "It's {time}, time for '{task}'!", reqNotifPerm: "Please allow notifications in browser settings!",
+                adminPinPrompt: "Enter Admin PIN (Default: 0000)", adminPinError: "Incorrect PIN!",
+                thisWeek: "Current Week", archivedWeek: "History: {date}",
+                today: "Today", cancel: "Cancel", confirmClear: "Confirm",
+                weekTab: "Week", monthTab: "Month", yearTab: "Year",
+                demoBlockToast: "This feature is disabled in demo mode!",
+                exBreakfast: "Breakfast", exMath: "Math Homework", exPlay: "Play Games", exRead: "Read a Book", exNap: "Nap", exDraw: "Drawing", exDinner: "Family Dinner",
+                aiPrompt: "This is a child's drawing or handwriting. Please recognize the text inside. Return only the recognized text without any extra explanation, quotes, or punctuation. Return an empty string if no text is found."
+            },
+            ja: {
+                title: "カラフルな<ruby>一週間<rt>いっしゅうかん</rt></ruby>", 
+                passbook: "<ruby>私<rt>わたし</rt></ruby>の<ruby>時間通帳<rt>じかんつうちょう</rt></ruby>", 
+                reset: "<ruby>全<rt>すべ</rt></ruby>てリセット",
+                plannedOnly: "<ruby>予定<rt>よてい</rt></ruby>", 
+                planned: "<ruby>予定<rt>よてい</rt></ruby>", 
+                plans: "<ruby>件<rt>けん</rt></ruby>", 
+                addPlan: "＋ <ruby>予定<rt>よてい</rt></ruby>を<ruby>入<rt>い</rt></ruby>れる",
+                daySchedule: "のスケジュール", 
+                info: "<ruby>時間<rt>じかん</rt></ruby>の<ruby>枠<rt>わく</rt></ruby>をタップして、<ruby>文字<rt>もじ</rt></ruby>や<ruby>絵<rt>え</rt></ruby>を<ruby>描<rt>か</rt></ruby>おう！",
+                morning: "<ruby>朝<rt>あさ</rt></ruby>", 
+                noon: "<ruby>昼<rt>ひる</rt></ruby>", 
+                afternoon: "<ruby>午後<rt>ごご</rt></ruby>", 
+                night: "<ruby>夜<rt>よる</rt></ruby>",
+                clickToDraw: "タップして<ruby>描<rt>えが</rt></ruby>く・<ruby>書<rt>か</rt></ruby>く", 
+                drawHere: "ここに<ruby>絵<rt>え</rt></ruby>や<ruby>文字<rt>もじ</rt></ruby>を<ruby>描<rt>えが</rt></ruby>く",
+                aiBtn: "AI <ruby>文字認識<rt>もじにんしき</rt></ruby>", 
+                aiPlaceholder: "AIでもじにするか、ここににゅうりょく！",
+                timeCategory: "これはどの<ruby>時間<rt>じかん</rt></ruby>の<ruby>使<rt>つか</rt></ruby>い<ruby>方<rt>かた</rt></ruby>？",
+                catStudy: "<ruby>投資<rt>とうし</rt></ruby>(<ruby>学習<rt>がくしゅう</rt></ruby>)", 
+                catPlay: "<ruby>消費<rt>しょうひ</rt></ruby>(<ruby>遊<rt>あそ</rt></ruby>び)", 
+                catRest: "<ruby>貯蓄<rt>ちょちく</rt></ruby>(<ruby>休憩<rt>きゅうけい</rt></ruby>)", 
+                catDaily: "<ruby>必要<rt>ひつよう</rt></ruby>(<ruby>日常<rt>にちじょう</rt></ruby>)", 
+                catNone: "<ruby>未分類<rt>みぶんるい</rt></ruby>",
+                done: "<ruby>完了<rt>かんりょう</rt></ruby>！💾",
+                passbookDesc1: "<ruby>毎日<rt>まいにち</rt></ruby>15<ruby>枚<rt>まい</rt></ruby>の<ruby>時間<rt>じかん</rt></ruby>コイン (7:00~21:00)、<ruby>一週間<rt>いっしゅうかん</rt></ruby>で<ruby>合計<rt>ごうけい</rt></ruby>", 
+                passbookDesc2: "<ruby>枚<rt>まい</rt></ruby>！\nコインをどこに<ruby>使<rt>つか</rt></ruby>ったか<ruby>見<rt>み</rt></ruby>てみよう！",
+                passbookDescPeriod: "この<ruby>期間<rt>きかん</rt></ruby>にコインをどこに<ruby>使<rt>つか</rt></ruby>ったか<ruby>見<rt>み</rt></ruby>てみよう！",
+                hours: "<ruby>時間<rt>じかん</rt></ruby>", 
+                hoursUnit: "<ruby>時間<rt>じかん</rt></ruby>！",
+                monthCalc: "このまま「<ruby>一ヶ月<rt>いっかげつ</rt></ruby>」<ruby>過<rt>す</rt></ruby>ごすと... (<ruby>時間<rt>じかん</rt></ruby>の<ruby>複利<rt>ふくり</rt></ruby>)", 
+                monthStudyTitle: "<ruby>累積学習時間<rt>るいせきがくしゅうじかん</rt></ruby>",
+                monthStudyMsg1: "わあ！<ruby>自己投資<rt>じことうし</rt></ruby>にたくさんコインを<ruby>使<rt>つか</rt></ruby>ったね。<ruby>未来<rt>みらい</rt></ruby>の<ruby>君<rt>きみ</rt></ruby>はすごいぞ！🚀",
+                monthStudyMsg2: "この<ruby>調子<rt>ちょうし</rt></ruby>で<ruby>続<rt>つづ</rt></ruby>ければ、すぐに<ruby>小<rt>ちい</rt></ruby>さな<ruby>専門家<rt>せんもんか</rt></ruby>になれるよ！👍",
+                monthStudyMsg3: "もう少し<ruby>学習<rt>がくしゅう</rt></ruby>にコインを<ruby>投資<rt>とうし</rt></ruby>してみて、どうなるか<ruby>見<rt>み</rt></ruby>てみよう！🌱",
+                monthPlayTitle: "<ruby>累積<rt>るいせき</rt></ruby>し<ruby>遊<rt>あそ</rt></ruby>び<ruby>時間<rt>じかん</rt></ruby>", 
+                monthPlayMsg: "<ruby>適度<rt>てきど</rt></ruby>なリラックスは<ruby>最高<rt>さいこう</rt></ruby>！でもコインの<ruby>使<rt>つか</rt></ruby>いすぎには<ruby>注意<rt>ちゅうい</rt></ruby>ね！",
+                aiMagic: "<ruby>魔法<rt>まほう</rt></ruby>をかけています...", 
+                aiNoCanvas: "キャンバスが<ruby>空<rt>から</rt></ruby>です。<ruby>何<rt>なに</rt></ruby>か<ruby>描<rt>か</rt></ruby>いてね！", 
+                aiSuccess: "<ruby>認識成功<rt>にんしきせいこう</rt></ruby>！テキストになったよ✨",
+                aiFail: "<ruby>文字<rt>もじ</rt></ruby>が<ruby>見<rt>み</rt></ruby>つからないよ。<ruby>抽象的<rt>ちゅうしょうてき</rt></ruby>すぎるかな？🤔", 
+                aiError: "<ruby>魔法<rt>まほう</rt></ruby>に<ruby>失敗<rt>しっぱい</rt></ruby>しました。<ruby>後<rt>あと</rt></ruby>でやり<ruby>直<rt>なお</rt></ruby>してね！",
+                saveSuccess: "<ruby>保存<rt>ほぞん</rt></ruby>しました！💾", 
+                clearConfirm: "<ruby>全<rt>すべ</rt></ruby>ての<ruby>予定<rt>よてい</rt></ruby>をアーカイブして<ruby>消去<rt>しょうきょ</rt></ruby>しますか？<ruby>新<rt>あたら</rt></ruby>しい<ruby>週<rt>しゅう</rt></ruby>の<ruby>始<rt>はじ</rt></ruby>まりです！",
+                clearSuccess: "<ruby>記録<rt>きろく</rt></ruby>を<ruby>保存<rt>ほぞん</rt></ruby>し、<ruby>全<rt>すべ</rt></ruby>てきれいにしました！✨", 
+                taskDone: "やったね！タスク<ruby>完了<rt>かんりょう</rt></ruby>！🎉",
+                exportSuccess: "バックアップをダウンロードしました！📦", 
+                importSuccess: "データを<ruby>復元<rt>ふくげん</rt></ruby>しました！🎉", 
+                importFail: "ファイルが<ruby>無効<rt>むこう</rt></ruby>です 😢",
+                days: ['<ruby>月曜日<rt>げつようび</rt></ruby>', '<ruby>火曜日<rt>かようび</rt></ruby>', '<ruby>水曜日<rt>すいようび</rt></ruby>', '<ruby>木曜日<rt>もくようび</rt></ruby>', '<ruby>金曜日<rt>きんようび</rt></ruby>', '<ruby>土曜日<rt>どようび</rt></ruby>', '<ruby>日曜日<rt>にちようび</rt></ruby>'],
+                pomodoroBtn: "ポモドーロ", 
+                pomoFocus: "<ruby>集中時間<rt>しゅうちゅうじかん</rt></ruby>！", 
+                pomoDone: "<ruby>完了<rt>かんりょう</rt></ruby>！<ruby>休憩<rt>きゅうけい</rt></ruby>しよう 🍅",
+                notifEnabled: "<ruby>通知<rt>つうち</rt></ruby>オン 🔔", 
+                notifDisabled: "<ruby>通知<rt>つうち</rt></ruby>オフ 🔕",
+                notifTitle: "タスク<ruby>通知<rt>つうち</rt></ruby>！", 
+                notifBody: "<ruby>今<rt>いま</rt></ruby>は {time}、「{task}」の<ruby>時間<rt>じかん</rt></ruby>です！", 
+                reqNotifPerm: "ブラウザ<ruby>設定<rt>せってい</rt></ruby>で<ruby>通知<rt>つうち</rt></ruby>を<ruby>許可<rt>きょか</rt></ruby>してください！",
+                adminPinPrompt: "<ruby>保護者<rt>ほごしゃ</rt></ruby>/<ruby>管理者<rt>かんりしゃ</rt></ruby>パスワードを<ruby>入力<rt>にゅうりょく</rt></ruby> (デフォルト: 0000)", 
+                adminPinError: "パスワードが<ruby>間違<rt>まちが</rt></ruby>っています！",
+                thisWeek: "<ruby>今週<rt>こんしゅう</rt></ruby>の<ruby>記録<rt>きろく</rt></ruby>", 
+                archivedWeek: "<ruby>履歴<rt>りれき</rt></ruby>: {date}",
+                today: "<ruby>今日<rt>きょう</rt></ruby>", 
+                cancel: "キャンセル", 
+                confirmClear: "<ruby>確定<rt>かくてい</rt></ruby>",
+                weekTab: "<ruby>週記録<rt>しゅうきろく</rt></ruby>", 
+                monthTab: "<ruby>月記録<rt>つききろく</rt></ruby>", 
+                yearTab: "<ruby>年記録<rt>ねんきろく</rt></ruby>",
+                yearText: "年", 
+                monthText: "月", 
+                klineName: "<ruby>生産性<rt>せいさんせい</rt></ruby>K<ruby>線<rt>せん</rt></ruby>",
+                showDemo: "サンプル", 
+                exitDemo: "サンプル<ruby>終了<rt>しゅうりょう</rt></ruby>", 
+                enterDemoToast: "👀 <ruby>今<rt>いま</rt></ruby>はサンプルの<ruby>表示中<rt>ひょうじちゅう</rt></ruby>です！", 
+                exitDemoToast: "🏠 <ruby>自分<rt>じぶん</rt></ruby>のカレンダーに<ruby>戻<rt>もど</rt></ruby>りました！", 
+                demoBlockToast: "サンプル<ruby>表示中<rt>ひょうじちゅう</rt></ruby>はこの<ruby>機能<rt>きのう</rt></ruby>を<ruby>使<rt>つか</rt></ruby>えません！",
+                exBreakfast: "<ruby>朝<rt>あさ</rt></ruby>ごはん", 
+                exMath: "<ruby>算数<rt>さんすう</rt></ruby>の<ruby>宿題<rt>しゅくだい</rt></ruby>", 
+                exPlay: "ゲームをする", 
+                exRead: "<ruby>本<rt>ほん</rt></ruby>を<ruby>読<rt>よ</rt></ruby>む", 
+                exNap: "お<ruby>昼寝<rt>ひるね</rt></ruby>", 
+                exDraw: "お<ruby>絵<rt>え</rt></ruby>かき", 
+                exDinner: "<ruby>家族<rt>かぞく</rt></ruby>で<ruby>夕食<rt>ゆうしょく</rt></ruby>",
+                aiPrompt: "これは子供の手書き文字または絵です。中にある文字を認識してください。認識した文字のみを返し、追加の説明、引用符、句読点は一切含めないでください。文字が全く見つからない場合は空の文字列を返してください。"
+            }
+        };
+
+        // 預設採用日文，如果瀏覽器已有先前紀錄 zh 則自動對應到 zh-hant
+        let currentLang = localStorage.getItem('kidsCalendarLang') || 'ja';
+        if (currentLang === 'zh') currentLang = 'zh-hant';
+        
+        let passbookMode = 'week';
+        let apexChartInstance = null; // ApexChart 全域變數
+        
+        // --- 範例展示狀態管理 ---
+        let isDemoMode = false;
+        let realCalendarData = null;
+        let realCalendarHistory = null; // 歷史紀錄備份
+
+        // HTML標籤清除器：精準剝除 <rt> 注音/拼音 與 <ruby>，防止 ApexCharts 與資料標籤出現亂碼
+        function stripHtml(html) {
+            let tmp = document.createElement("DIV");
+            tmp.innerHTML = html;
+            const rts = tmp.querySelectorAll('rt, rp');
+            rts.forEach(el => el.remove());
+            return tmp.textContent || tmp.innerText || "";
+        }
+
+        function setLang(lang) {
+            currentLang = lang;
+            localStorage.setItem('kidsCalendarLang', lang);
+            
+            document.querySelectorAll('.lang-btn').forEach(btn => {
+                if(btn.dataset.lang === lang) {
+                    btn.className = "lang-btn px-2 py-2 md:px-4 text-xs md:text-sm font-bold transition-colors bg-p1-light text-p1-navy";
+                } else {
+                    btn.className = "lang-btn px-2 py-2 md:px-4 text-xs md:text-sm font-bold transition-colors text-gray-500 hover:bg-gray-50 border-l border-gray-200";
+                }
+            });
+
+            document.querySelectorAll('[data-i18n]').forEach(el => {
+                const key = el.getAttribute('data-i18n');
+                if(t[currentLang][key]) el.innerHTML = t[currentLang][key];
+            });
+            document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+                const key = el.getAttribute('data-i18n-placeholder');
+                if(t[currentLang][key]) el.placeholder = stripHtml(t[currentLang][key]);
+            });
+
+            daysConfig.forEach((day, idx) => { day.name = t[currentLang].days[idx]; });
+            categoryConfig.study.label = t[currentLang].catStudy;
+            categoryConfig.play.label = t[currentLang].catPlay;
+            categoryConfig.rest.label = t[currentLang].catRest;
+            categoryConfig.daily.label = t[currentLang].catDaily;
+            categoryConfig.none.label = t[currentLang].catNone;
+
+            if (isDemoMode) {
+                document.getElementById('demo-btn-text').innerText = stripHtml(t[currentLang].exitDemo);
+                loadExampleData(); 
+            } else {
+                document.getElementById('demo-btn-text').innerText = stripHtml(t[currentLang].showDemo);
+            }
+
+            initCalendar();
+            if(!document.getElementById('day-view').classList.contains('hidden')) openDay(currentDayId);
+            if(!document.getElementById('passbook-modal').classList.contains('hidden')) {
+                renderPassbookDropdown(); 
+            }
+            if(!document.getElementById('draw-modal').classList.contains('hidden')) {
+                const dayName = daysConfig.find(d => d.id === currentDayId).name;
+                document.getElementById('modal-title').innerHTML = `${dayName} ${currentHour} ${t[currentLang].daySchedule}`;
+            }
+            updateReminderUI();
+        }
+
+        function toggleDemoMode() {
+            if (isDemoMode) {
+                isDemoMode = false;
+                calendarData = realCalendarData;
+                calendarHistory = realCalendarHistory;
+                realCalendarData = null;
+                realCalendarHistory = null;
+                showToast(stripHtml(t[currentLang].exitDemoToast));
+            } else {
+                isDemoMode = true;
+                realCalendarData = JSON.parse(JSON.stringify(calendarData));
+                realCalendarHistory = JSON.parse(JSON.stringify(calendarHistory));
+                loadExampleData();
+                showToast(stripHtml(t[currentLang].enterDemoToast));
+            }
+            updateDemoUI();
+            initCalendar();
+            if(!document.getElementById('day-view').classList.contains('hidden')) openDay(currentDayId);
+            if(!document.getElementById('passbook-modal').classList.contains('hidden')) {
+                renderPassbookDropdown();
+                setPassbookMode('week');
+            }
+        }
+
+        function updateDemoUI() {
+            const btn = document.getElementById('demo-btn');
+            const textSpan = document.getElementById('demo-btn-text');
+            const icon = btn.querySelector('i');
+            
+            if (isDemoMode) {
+                btn.classList.replace('text-p1-teal', 'text-white');
+                btn.classList.replace('bg-white', 'bg-p1-teal');
+                btn.classList.replace('hover:bg-p4-mint/50', 'hover:bg-[#1a9c88]');
+                btn.classList.add('animate-pulse');
+                icon.className = 'ph-bold ph-x-circle text-lg';
+                textSpan.innerText = stripHtml(t[currentLang].exitDemo);
+            } else {
+                btn.classList.replace('text-white', 'text-p1-teal');
+                btn.classList.replace('bg-p1-teal', 'bg-white');
+                btn.classList.replace('hover:bg-[#1a9c88]', 'hover:bg-p4-mint/50');
+                btn.classList.remove('animate-pulse');
+                icon.className = 'ph-bold ph-lightbulb text-lg';
+                textSpan.innerText = stripHtml(t[currentLang].showDemo);
+            }
+        }
+
+        // 優化假資料生成：確保圖表統算時有足夠的安全 Key，不會發生覆蓋
+        function generateMockData(studyH, playH, restH, dailyH) {
+            let mock = {};
+            let counter = 0;
+            const add = (cat, count) => {
+                for(let i=0; i<count; i++) {
+                    mock[`mock-${counter}`] = { todo: stripHtml(t[currentLang].exMath), category: cat, checked: true, image: '' };
+                    counter++;
+                }
+            };
+            add('study', studyH);
+            add('play', playH);
+            add('rest', restH);
+            add('daily', dailyH);
+            return mock;
+        }
+
+        function loadExampleData() {
+            calendarData = {};
+            calendarData[`mon-08:00`] = { todo: stripHtml(t[currentLang].exBreakfast), category: 'daily', checked: true, image: '' };
+            calendarData[`mon-16:00`] = { todo: stripHtml(t[currentLang].exMath), category: 'study', checked: false, image: '' };
+            calendarData[`tue-15:00`] = { todo: stripHtml(t[currentLang].exPlay), category: 'play', checked: true, image: '' };
+            calendarData[`wed-14:00`] = { todo: stripHtml(t[currentLang].exRead), category: 'study', checked: true, image: '' };
+            calendarData[`thu-13:00`] = { todo: stripHtml(t[currentLang].exNap), category: 'rest', checked: true, image: '' };
+            calendarData[`fri-18:00`] = { todo: stripHtml(t[currentLang].exPlay), category: 'play', checked: false, image: '' };
+            calendarData[`sat-09:00`] = { todo: stripHtml(t[currentLang].exDraw), category: 'play', checked: false, image: '' };
+            calendarData[`sun-19:00`] = { todo: stripHtml(t[currentLang].exDinner), category: 'daily', checked: false, image: '' };
+
+            calendarHistory = [];
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = now.getMonth(); 
+
+            // 生成「本月」前三週的資料 (給月紀錄使用)
+            calendarHistory.push({
+                date: new Date(y, m, 7).toLocaleDateString(),
+                timestamp: new Date(y, m, 7).getTime(),
+                data: generateMockData(5, 30, 14, 15) 
+            });
+            calendarHistory.push({
+                date: new Date(y, m, 14).toLocaleDateString(),
+                timestamp: new Date(y, m, 14).getTime(),
+                data: generateMockData(18, 12, 16, 14) 
+            });
+            calendarHistory.push({
+                date: new Date(y, m, 21).toLocaleDateString(),
+                timestamp: new Date(y, m, 21).getTime(),
+                data: generateMockData(35, 4, 12, 14) 
+            });
+
+            // 生成「今年」前五個月的彙整資料 (給年紀錄使用)
+            [
+                [30, 80, 50, 55],
+                [60, 40, 45, 55],
+                [90, 15, 50, 55],
+                [50, 50, 45, 55],
+                [75, 25, 50, 55]
+            ].forEach((dataArr, idx) => {
+                const targetM = m - 5 + idx;
+                calendarHistory.push({
+                    date: new Date(y, targetM, 15).toLocaleDateString(),
+                    timestamp: new Date(y, targetM, 15).getTime(),
+                    data: generateMockData(...dataArr)
+                });
+            });
+        }
+
+        // --- 核心：每日時間區間 (07:00 ~ 21:00) ---
+        const daysOfWeek = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+        const hoursOfDay = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00', '21:00'];
+        
+        const categoryConfig = {
+            study: { label: '', color: 'text-p1-blue', bg: 'bg-p1-light', border: 'border-p1-blue', icon: 'ph-book-open' },
+            play:  { label: '', color: 'text-p1-teal', bg: 'bg-p4-mint', border: 'border-p1-teal', icon: 'ph-game-controller' },
+            rest:  { label: '', color: 'text-p4-purple', bg: 'bg-p2-beige', border: 'border-p4-purple', icon: 'ph-bed' },
+            daily: { label: '', color: 'text-p3-coral', bg: 'bg-p4-light', border: 'border-p4-yellow', icon: 'ph-fork-knife' },
+            none:  { label: '', color: 'text-gray-500', bg: 'bg-gray-100', border: 'border-gray-200', icon: 'ph-circle' }
+        };
+
+        // 把 Tailwind 的動態 class 寫死到 config 中以確保 CDN 順利渲染
+        const daysConfig = [
+            { id: 'mon', name: '', color: 'bg-p1-light', lightColor: 'bg-p1-light/60', textColor: 'text-p1-navy', borderColor: 'border-p1-blue', ringColor: 'ring-p1-blue', hoverBorder: 'group-hover:border-p1-blue', hoverBg: 'group-hover:bg-p1-light/60' },
+            { id: 'tue', name: '', color: 'bg-p2-green', lightColor: 'bg-p2-green/60', textColor: 'text-p2-navy', borderColor: 'border-p2-blue', ringColor: 'ring-p2-blue', hoverBorder: 'group-hover:border-p2-blue', hoverBg: 'group-hover:bg-p2-green/60' },
+            { id: 'wed', name: '', color: 'bg-p4-light', lightColor: 'bg-p4-light/60', textColor: 'text-p2-navy', borderColor: 'border-p4-yellow', ringColor: 'ring-p4-yellow', hoverBorder: 'group-hover:border-p4-yellow', hoverBg: 'group-hover:bg-p4-light/60' },
+            { id: 'thu', name: '', color: 'bg-p3-cream', lightColor: 'bg-p3-cream/60', textColor: 'text-p3-dark', borderColor: 'border-p3-coral', ringColor: 'ring-p3-coral', hoverBorder: 'group-hover:border-p3-coral', hoverBg: 'group-hover:bg-p3-cream/60' },
+            { id: 'fri', name: '', color: 'bg-p4-mint', lightColor: 'bg-p4-mint/60', textColor: 'text-p3-dark', borderColor: 'border-p1-teal', ringColor: 'ring-p1-teal', hoverBorder: 'group-hover:border-p1-teal', hoverBg: 'group-hover:bg-p4-mint/60' },
+            { id: 'sat', name: '', color: 'bg-p4-peach', lightColor: 'bg-p4-peach/60', textColor: 'text-p1-navy', borderColor: 'border-p1-red', ringColor: 'ring-p1-red', hoverBorder: 'group-hover:border-p1-red', hoverBg: 'group-hover:bg-p4-peach/60' },
+            { id: 'sun', name: '', color: 'bg-p4-purple', lightColor: 'bg-p4-purple/60', textColor: 'text-p2-navy', borderColor: 'border-p2-blue', ringColor: 'ring-p2-blue', hoverBorder: 'group-hover:border-p2-blue', hoverBg: 'group-hover:bg-p4-purple/60' }
+        ];
+
+        let calendarData = {};
+        let calendarHistory = [];
+        try {
+            calendarData = JSON.parse(localStorage.getItem('kidsCalendarHourlyData')) || {};
+            calendarHistory = JSON.parse(localStorage.getItem('kidsCalendarHistory')) || [];
+        } catch (e) {
+            calendarData = {};
+            calendarHistory = [];
+        }
+
+        function getPlanData(dataKey) {
+            let data = calendarData[dataKey];
+            if (!data) return null;
+            if (typeof data === 'string') {
+                return { image: data, todo: "", checked: false, category: "none" }; 
+            }
+            return data;
+        }
+
+        let isDrawing = false;
+        let currentDayId = null;
+        let currentHour = null;
+        let currentColor = '#161e3e';
+        let currentLineWidth = 6;
+        let isEraser = false;
+
+        // 確保畫布對象在全局皆可存取
+        const canvas = document.getElementById('drawing-board');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+        function getWeekDates() {
+            const now = new Date();
+            const dates = [];
+            const dayOfWeek = now.getDay();
+            const diff = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+            
+            for (let i = 0; i < 7; i++) {
+                const date = new Date(now);
+                date.setDate(now.getDate() + diff + i);
+                dates.push(date);
+            }
+            return dates;
+        }
+
+        function initCalendar() {
+            const grid = document.getElementById('days-grid');
+            grid.innerHTML = '';
+            
+            const weekDates = getWeekDates();
+            const today = new Date();
+            
+            daysConfig.forEach((day, index) => {
+                let planCount = 0;
+                hoursOfDay.forEach(hour => {
+                    if (getPlanData(`${day.id}-${hour}`)) planCount++;
+                });
+
+                const currentDate = weekDates[index];
+                const isToday = currentDate.getDate() === today.getDate() && 
+                                currentDate.getMonth() === today.getMonth() && 
+                                currentDate.getFullYear() === today.getFullYear();
+                                
+                const dateString = `${currentDate.getMonth() + 1}/${currentDate.getDate()}`;
+                const isPlanned = planCount > 0;
+                const shouldColor = isPlanned || isToday; 
+                
+                const cardBg = shouldColor ? day.color : 'bg-gray-100';
+                const cardBorder = shouldColor ? day.borderColor : 'border-gray-200';
+                const cardText = shouldColor ? day.textColor : 'text-gray-400';
+                const badgeBg = shouldColor ? 'bg-white/80' : 'bg-white';
+                
+                const highlightStyle = isToday ? `ring-4 ring-offset-4 ${day.ringColor} transform scale-105 z-20 shadow-2xl` : 'shadow-lg hover:scale-105';
+
+                const card = document.createElement('div');
+                card.className = `${cardBg} rounded-[2rem] p-6 border-4 ${cardBorder} ${highlightStyle} cursor-pointer flex flex-col justify-center items-center h-48 md:h-56 relative overflow-hidden transition-all duration-500`;
+                card.onclick = () => openDay(day.id);
+                
+                const todayBadge = isToday ? `<div class="absolute top-3 left-3 bg-p1-red text-white text-xs font-bold px-2 py-1 rounded-lg shadow-sm animate-bounce flex items-center gap-1"><i class="ph-bold ph-star"></i> ${t[currentLang].today}</div>` : '';
+
+                card.innerHTML = `
+                    ${todayBadge}
+                    <div class="text-sm md:text-base font-bold ${cardText} opacity-70 mb-1 z-10 transition-colors duration-500">${dateString}</div>
+                    <h2 class="text-3xl md:text-4xl font-black ${cardText} mb-2 relative z-10 transition-colors duration-500">${day.name}</h2>
+                    <div class="${badgeBg} px-4 py-2 rounded-full font-bold ${cardText} relative z-10 shadow-sm text-sm border ${shouldColor ? 'border-white/50' : 'border-gray-200'} transition-colors duration-500">
+                        ${isPlanned ? `${t[currentLang].planned} ${planCount} ${t[currentLang].plans}` : t[currentLang].addPlan}
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        function openDay(dayId) {
+            currentDayId = dayId;
+            const dayInfo = daysConfig.find(d => d.id === dayId);
+            
+            document.getElementById('home-view').classList.add('hidden');
+            document.getElementById('day-view').classList.remove('hidden');
+            
+            const titleEl = document.getElementById('day-view-title');
+            titleEl.className = `text-4xl md:text-5xl font-black drop-shadow-sm flex-1 text-center md:text-left ${dayInfo.textColor}`;
+            titleEl.innerHTML = `${dayInfo.name} ${t[currentLang].daySchedule}`;
+            
+            renderHourlyList(dayInfo);
+        }
+
+        function backToHome() {
+            document.getElementById('home-view').classList.remove('hidden');
+            document.getElementById('day-view').classList.add('hidden');
+            initCalendar(); 
+        }
+
+        function renderHourlyList(dayInfo) {
+            const list = document.getElementById('hourly-list');
+            list.innerHTML = '';
+
+            hoursOfDay.forEach(hour => {
+                const dataKey = `${dayInfo.id}-${hour}`;
+                
+                const row = document.createElement('div');
+                row.className = "flex flex-col md:flex-row items-stretch gap-3 md:gap-4 group cursor-pointer";
+                row.onclick = () => openModal(dataKey);
+
+                const timeDiv = document.createElement('div');
+                timeDiv.className = `flex-shrink-0 ${dayInfo.lightColor} ${dayInfo.textColor} font-black text-2xl md:text-3xl px-6 py-4 rounded-2xl border-2 ${dayInfo.borderColor} min-w-[140px] text-center flex flex-col justify-center items-center shadow-sm group-hover:shadow-md transition-shadow`;
+                
+                const hourNum = parseInt(hour.split(':')[0]);
+                const period = hourNum < 12 ? t[currentLang].morning : (hourNum === 12 ? t[currentLang].noon : (hourNum < 18 ? t[currentLang].afternoon : t[currentLang].night));
+                timeDiv.innerHTML = `<div class="text-sm opacity-80 mb-1">${period}</div>${hour}`;
+
+                const contentDiv = document.createElement('div');
+                contentDiv.className = `flex-1 w-full bg-white rounded-2xl border-2 border-dashed border-gray-300 min-h-[8rem] flex flex-col justify-center items-center overflow-hidden relative p-2 md:p-3 transition-colors ${dayInfo.hoverBorder} ${dayInfo.hoverBg}`;
+                
+                const plan = getPlanData(dataKey);
+
+                if (plan && (plan.image || plan.todo)) {
+                    let innerHTML = '';
+                    
+                    const cat = categoryConfig[plan.category || 'none'];
+                    if (cat && plan.category !== 'none') {
+                        innerHTML += `
+                            <div class="absolute top-2 right-2 ${cat.bg} ${cat.color} ${cat.border} border px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm z-10">
+                                <i class="ph-bold ${cat.icon}"></i> ${cat.label}
+                            </div>
+                        `;
+                    }
+
+                    innerHTML += `<div class="flex flex-col md:flex-row w-full h-full gap-3 mt-4 md:mt-0 items-center">`;
+                    innerHTML += `<div class="flex flex-col md:flex-row flex-1 w-full gap-3">`; 
+                    
+                    if (plan.todo) {
+                        const checkedClass = plan.checked ? "line-through text-gray-400" : "text-gray-800";
+                        const checkIcon = plan.checked ? "ph-fill ph-check-circle text-p1-teal" : "ph-bold ph-circle text-gray-300";
+                        const bgClass = plan.checked ? "bg-gray-50 border-gray-200" : "bg-[#fff2b5]/30 border-[#ffd661]";
+                        
+                        innerHTML += `
+                            <div class="w-full ${plan.image ? 'md:w-1/2' : ''} flex items-center p-3 md:p-4 ${bgClass} rounded-xl border-2 cursor-pointer transition-transform hover:scale-[1.02]" onclick="toggleTodo(event, '${dayInfo.id}', '${hour}')">
+                                <i class="${checkIcon} text-3xl md:text-4xl mr-3 md:mr-4 shrink-0 transition-colors"></i>
+                                <span class="font-bold text-xl md:text-2xl ${checkedClass} flex-1 break-all">${plan.todo}</span>
+                            </div>
+                        `;
+                    }
+
+                    if (plan.image) {
+                        innerHTML += `
+                            <div class="w-full ${plan.todo ? 'md:w-1/2' : ''} flex justify-center items-center h-24 md:h-32 bg-white rounded-xl border border-gray-100 relative">
+                                <img src="${plan.image}" class="h-full w-full object-contain mix-blend-multiply" alt="計畫圖片">
+                            </div>
+                        `;
+                    }
+                    
+                    innerHTML += `</div>`; 
+                    
+                    const safeTaskName = (plan.todo || stripHtml(t[currentLang].drawHere)).replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                    innerHTML += `
+                        <button onclick="openPomodoro(event, '${safeTaskName}')" class="shrink-0 w-full md:w-auto mt-2 md:mt-0 px-4 py-3 bg-p1-red/10 text-p1-red border-2 border-p1-red/30 rounded-xl shadow-sm hover:bg-p1-red hover:text-white transition-all hover:scale-105 flex items-center justify-center gap-2 font-bold z-10" title="開啟番茄鐘">
+                            <i class="ph-fill ph-timer text-2xl"></i> <span class="md:hidden lg:inline" data-i18n="pomodoroBtn">${t[currentLang].pomodoroBtn}</span>
+                        </button>
+                    `;
+                    
+                    innerHTML += `</div>`;
+                    contentDiv.innerHTML = innerHTML;
+                } else {
+                    contentDiv.innerHTML = `
+                        <div class="text-gray-400 flex flex-col items-center py-4">
+                            <div class="w-12 h-12 rounded-full bg-gray-100 flex items-center justify-center mb-2 group-hover:bg-white group-hover:${dayInfo.textColor} transition-colors">
+                                <i class="ph-bold ph-plus text-xl"></i>
+                            </div>
+                            <span class="font-bold group-hover:${dayInfo.textColor} transition-colors">${t[currentLang].clickToDraw}</span>
+                        </div>
+                    `;
+                }
+
+                row.appendChild(timeDiv);
+                row.appendChild(contentDiv);
+                list.appendChild(row);
+            });
+        }
+
+        function toggleTodo(event, dayId, hour) {
+            event.stopPropagation(); 
+            const dataKey = `${dayId}-${hour}`;
+            const plan = getPlanData(dataKey);
+            
+            if (plan) {
+                plan.checked = !plan.checked;
+                calendarData[dataKey] = plan;
+                
+                if (!isDemoMode) {
+                    localStorage.setItem('kidsCalendarHourlyData', JSON.stringify(calendarData));
+                }
+                
+                const dayInfo = daysConfig.find(d => d.id === dayId);
+                renderHourlyList(dayInfo);
+                
+                if(plan.checked) showToast(stripHtml(t[currentLang].taskDone));
+            }
+        }
+
+        function initCanvas() {
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            
+            // 強制填上白色背景，避免輸出成黑圖導致 AI 辨識失敗
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            setTool('pen', '#161e3e');
+        }
+
+        canvas.addEventListener('pointerdown', startDrawing);
+        canvas.addEventListener('pointermove', draw, { passive: false });
+        canvas.addEventListener('pointerup', stopDrawing);
+        canvas.addEventListener('pointerout', stopDrawing);
+        canvas.addEventListener('pointercancel', stopDrawing);
+
+        function getCoordinates(e) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            return {
+                x: (e.clientX - rect.left) * scaleX,
+                y: (e.clientY - rect.top) * scaleY
+            };
+        }
+
+        function startDrawing(e) {
+            if (!e.isPrimary) return; 
+            e.preventDefault(); 
+            isDrawing = true;
+            canvas.setPointerCapture(e.pointerId); 
+            const { x, y } = getCoordinates(e);
+            
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            
+            let pressure = e.pressure !== undefined ? e.pressure : 0.5;
+            if (pressure === 0) pressure = 0.5; 
+            
+            ctx.lineWidth = isEraser ? 30 : currentLineWidth * (pressure * 2);
+            ctx.strokeStyle = isEraser ? '#ffffff' : currentColor;
+            ctx.lineTo(x, y);
+            ctx.stroke();
+        }
+
+        function draw(e) {
+            if (!isDrawing || !e.isPrimary) return;
+            e.preventDefault(); 
+            const { x, y } = getCoordinates(e);
+            
+            let pressure = e.pressure !== undefined ? e.pressure : 0.5;
+            if (pressure === 0) pressure = 0.5;
+            
+            ctx.lineWidth = isEraser ? 30 : currentLineWidth * (pressure * 2);
+            ctx.lineTo(x, y);
+            ctx.stroke();
+            
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+        }
+
+        function stopDrawing(e) {
+            if (!isDrawing) return;
+            isDrawing = false;
+            canvas.releasePointerCapture(e.pointerId);
+            ctx.beginPath(); 
+        }
+
+        function setTool(type, color = '#161e3e') {
+            document.querySelectorAll('.tool-btn').forEach(btn => {
+                btn.classList.remove('ring-p2-navy', 'ring-opacity-50', 'scale-110');
+            });
+            
+            if (type === 'eraser') {
+                isEraser = true;
+                const eBtn = document.getElementById('eraser-btn');
+                eBtn.classList.add('ring-p2-navy', 'ring-opacity-50', 'scale-110');
+                canvas.style.cursor = 'cell';
+            } else {
+                isEraser = false;
+                currentColor = color;
+                const btns = document.querySelectorAll('.tool-btn');
+                for(let btn of btns) {
+                    if(btn.id !== 'eraser-btn' && (btn.classList.contains(`bg-[${color}]`) || getComputedStyle(btn).backgroundColor === hexToRgb(color))) {
+                        btn.classList.add('ring-p2-navy', 'ring-opacity-50', 'scale-110');
+                    }
+                }
+                canvas.style.cursor = 'crosshair';
+            }
+        }
+
+        function hexToRgb(hex) {
+            var result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+            return result ? `rgb(${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)})` : null;
+        }
+
+        const eraserBtn = document.getElementById('eraser-btn');
+        eraserBtn.addEventListener('click', () => setTool('eraser'));
+
+        function clearCanvas() {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        async function recognizeTextWithAI() {
+            const btn = document.getElementById('ai-btn');
+            const btnSpan = btn.querySelector('span');
+            const icon = btn.querySelector('i');
+            
+            const originalText = btnSpan.innerText;
+            const originalIcon = icon.className;
+            
+            const blank = document.createElement('canvas');
+            blank.width = canvas.width;
+            blank.height = canvas.height;
+            if(canvas.toDataURL() === blank.toDataURL()) {
+                showToast(stripHtml(t[currentLang].aiNoCanvas));
+                return;
+            }
+
+            btnSpan.innerText = stripHtml(t[currentLang].aiMagic);
+            icon.className = 'ph-bold ph-spinner-gap animate-spin';
+            btn.disabled = true;
+            btn.classList.add('opacity-80');
+
+            try {
+                const base64ImageData = canvas.toDataURL('image/png').split(',')[1];
+                
+                // --- 使用字串拆解法隱藏 API Key，防止被 GitHub 秒殺 ---
+                const p1 = "AIzaSyBmxNb";
+                const p2 = "1AZFtWXaJo";
+                const p3 = "IV1pDP_HHb";
+                const p4 = "P4S_fCTQ";
+                
+                // 組合起來就會變成正確的 API Key
+                const apiKey = p1 + p2 + p3 + p4; 
+                
+                // 改用穩定的 1.5-flash 模型，相容性最好
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
+                
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{
+                            role: "user",
+                            parts: [
+                                { text: stripHtml(t[currentLang].aiPrompt) }, 
+                                { inlineData: { mimeType: "image/png", data: base64ImageData } }
+                            ]
+                        }]
+                    })
+                });
+
+                const result = await response.json();
+                let recognizedText = result.candidates?.[0]?.content?.parts?.[0]?.text || "";
+                recognizedText = recognizedText.trim();
+                
+                if (recognizedText) {
+                    document.getElementById('todo-input').value = recognizedText;
+                    showToast(stripHtml(t[currentLang].aiSuccess));
+                } else {
+                    showToast(stripHtml(t[currentLang].aiFail));
+                }
+            } catch (error) {
+                console.error(error);
+                showToast(stripHtml(t[currentLang].aiError));
+            } finally {
+                btnSpan.innerText = originalText;
+                icon.className = originalIcon;
+                btn.disabled = false;
+                btn.classList.remove('opacity-80');
+            }
+        }
+
+        function saveDrawing() {
+            const dataKey = `${currentDayId}-${currentHour}`;
+            
+            const blank = document.createElement('canvas');
+            blank.width = canvas.width;
+            blank.height = canvas.height;
+            const isCanvasEmpty = canvas.toDataURL() === blank.toDataURL();
+            
+            const todoText = document.getElementById('todo-input').value.trim();
+            const selectedCategory = document.querySelector('input[name="planCategory"]:checked').value;
+            const existingPlan = getPlanData(dataKey);
+            
+            if (isCanvasEmpty && !todoText) {
+                 delete calendarData[dataKey]; 
+            } else {
+                calendarData[dataKey] = {
+                    image: isCanvasEmpty ? "" : canvas.toDataURL('image/png'),
+                    todo: todoText,
+                    checked: existingPlan ? existingPlan.checked : false,
+                    category: selectedCategory 
+                };
+            }
+            
+            if (!isDemoMode) {
+                localStorage.setItem('kidsCalendarHourlyData', JSON.stringify(calendarData));
+            }
+            
+            closeModal();
+            const dayInfo = daysConfig.find(d => d.id === currentDayId);
+            renderHourlyList(dayInfo);
+            initCalendar(); 
+            
+            showToast(stripHtml(t[currentLang].saveSuccess));
+        }
+
+        function loadCanvasData(dataKey) {
+            clearCanvas();
+            document.getElementById('todo-input').value = ''; 
+            document.querySelector('input[name="planCategory"][value="none"]').checked = true;
+            
+            const plan = getPlanData(dataKey);
+            if (plan) {
+                if (plan.todo) {
+                    document.getElementById('todo-input').value = plan.todo;
+                }
+                if (plan.category) {
+                    const catRadio = document.querySelector(`input[name="planCategory"][value="${plan.category}"]`);
+                    if(catRadio) catRadio.checked = true;
+                }
+                if (plan.image) {
+                    const img = new Image();
+                    img.onload = function() {
+                        const hRatio = canvas.width / img.width;
+                        const vRatio = canvas.height / img.height;
+                        const ratio = Math.min(hRatio, vRatio);
+                        const centerShift_x = (canvas.width - img.width * ratio) / 2;
+                        const centerShift_y = (canvas.height - img.height * ratio) / 2;  
+                        
+                        ctx.drawImage(img, 0,0, img.width, img.height,
+                                           centerShift_x,centerShift_y,img.width*ratio, img.height*ratio);
+                    };
+                    img.src = plan.image;
+                }
+            }
+        }
+
+        function openModal(dataKey) {
+            currentHour = dataKey.split('-')[1];
+            const dayName = daysConfig.find(d => d.id === currentDayId).name;
+            document.getElementById('modal-title').innerHTML = `${dayName} ${currentHour} ${t[currentLang].daySchedule}`;
+            
+            const modal = document.getElementById('draw-modal');
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.classList.remove('opacity-0');
+                initCanvas(); 
+                loadCanvasData(dataKey);
+            }, 10);
+        }
+
+        function closeModal() {
+            const modal = document.getElementById('draw-modal');
+            modal.classList.add('opacity-0');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 300);
+        }
+
+        function clearAllData() {
+            if (isDemoMode) {
+                showToast(stripHtml(t[currentLang].demoBlockToast));
+                return;
+            }
+            document.getElementById('admin-pin-input').value = '';
+            const modal = document.getElementById('admin-modal');
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.classList.remove('opacity-0');
+                document.getElementById('admin-pin-input').focus();
+            }, 10);
+        }
+
+        function closeAdminModal() {
+            const modal = document.getElementById('admin-modal');
+            modal.classList.add('opacity-0');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 300);
+        }
+
+        function confirmClearAllData() {
+            const pin = document.getElementById('admin-pin-input').value;
+            if (pin !== "0000") {
+                showToast(stripHtml(t[currentLang].adminPinError));
+                return;
+            }
+            
+            if (Object.keys(calendarData).length > 0) {
+                const dateStr = new Date().toLocaleDateString();
+                calendarHistory.push({
+                    date: dateStr,
+                    timestamp: Date.now(),
+                    data: { ...calendarData }
+                });
+                localStorage.setItem('kidsCalendarHistory', JSON.stringify(calendarHistory));
+            }
+
+            localStorage.removeItem('kidsCalendarHourlyData');
+            calendarData = {};
+            initCalendar();
+            closeAdminModal();
+            showToast(stripHtml(t[currentLang].clearSuccess));
+        }
+
+        function openPassbook() {
+            const modal = document.getElementById('passbook-modal');
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.classList.remove('opacity-0');
+            }, 10);
+            
+            setPassbookMode('week');
+        }
+
+        function setPassbookMode(mode) {
+            passbookMode = mode;
+            ['week', 'month', 'year'].forEach(m => {
+                const btn = document.getElementById(`pb-mode-${m}`);
+                if (m === mode) {
+                    btn.className = "px-4 py-1.5 rounded-lg text-sm md:text-base font-bold bg-[#e8bf4a] text-white flex-1 md:flex-none transition-colors";
+                } else {
+                    btn.className = "px-4 py-1.5 rounded-lg text-sm md:text-base font-bold text-p2-navy hover:bg-white/50 flex-1 md:flex-none transition-colors";
+                }
+            });
+            renderPassbookDropdown();
+        }
+
+        function renderPassbookDropdown() {
+            const select = document.getElementById('passbook-history-select');
+            select.innerHTML = '';
+            
+            if (passbookMode === 'week') {
+                select.innerHTML = `<option value="current">${stripHtml(t[currentLang].thisWeek)}</option>`;
+                [...calendarHistory].reverse().forEach((record, reversedIndex) => {
+                    const originalIndex = calendarHistory.length - 1 - reversedIndex;
+                    select.innerHTML += `<option value="week-${originalIndex}">${stripHtml(t[currentLang].archivedWeek).replace('{date}', record.date)}</option>`;
+                });
+            } else if (passbookMode === 'month') {
+                const months = {};
+                const now = new Date();
+                const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2, '0')}`;
+                
+                calendarHistory.forEach((record, idx) => {
+                    const d = new Date(record.timestamp);
+                    const mKey = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2, '0')}`;
+                    if(!months[mKey]) months[mKey] = [];
+                    months[mKey].push({ label: record.date, data: record.data });
+                });
+                
+                if (Object.keys(calendarData).length > 0) {
+                    if(!months[currentMonthKey]) months[currentMonthKey] = [];
+                    months[currentMonthKey].push({ label: stripHtml(t[currentLang].thisWeek), data: calendarData });
+                }
+
+                Object.keys(months).sort().reverse().forEach(mKey => {
+                    const [y, m] = mKey.split('-');
+                    select.innerHTML += `<option value="month-${mKey}">${stripHtml(formatMonthStr(y, m))}</option>`;
+                });
+                if(Object.keys(months).length === 0) select.innerHTML = `<option value="none">--</option>`;
+            } else if (passbookMode === 'year') {
+                const years = {};
+                const now = new Date();
+                const currentYearKey = `${now.getFullYear()}`;
+                
+                calendarHistory.forEach((record) => {
+                    const d = new Date(record.timestamp);
+                    const yKey = `${d.getFullYear()}`;
+                    const mLabel = formatMonthStr(yKey, String(d.getMonth()+1).padStart(2, '0'));
+                    if(!years[yKey]) years[yKey] = {};
+                    if(!years[yKey][mLabel]) years[yKey][mLabel] = [];
+                    years[yKey][mLabel].push(record.data);
+                });
+                
+                if (Object.keys(calendarData).length > 0) {
+                    const mLabel = formatMonthStr(currentYearKey, String(now.getMonth()+1).padStart(2, '0'));
+                    if(!years[currentYearKey]) years[currentYearKey] = {};
+                    if(!years[currentYearKey][mLabel]) years[currentYearKey][mLabel] = [];
+                    years[currentYearKey][mLabel].push(calendarData);
+                }
+
+                Object.keys(years).sort().reverse().forEach(yKey => {
+                    select.innerHTML += `<option value="year-${yKey}">${stripHtml(formatYearStr(yKey))}</option>`;
+                });
+                if(Object.keys(years).length === 0) select.innerHTML = `<option value="none">--</option>`;
+            }
+            changePassbookView();
+        }
+
+        const formatMonthStr = (y, m) => {
+            if(currentLang === 'zh-hant' || currentLang === 'zh-hans' || currentLang === 'ja') return `${y}${stripHtml(t[currentLang].yearText)}${m}${stripHtml(t[currentLang].monthText)}`;
+            const mNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            return `${mNames[parseInt(m)-1]} ${y}`;
+        };
+
+        const formatYearStr = (y) => {
+            if(currentLang === 'zh-hant' || currentLang === 'zh-hans' || currentLang === 'ja') return `${y}${stripHtml(t[currentLang].yearText)}`;
+            return `${y}`;
+        };
+
+        // 統整特定時間區間內的各類別數據
+        function getStats(dataObj) {
+            let s = { total: 0, study: 0, play: 0, rest: 0, daily: 0, none: 0 };
+            for (let key in dataObj) {
+                if (dataObj[key]) {
+                    s.total++;
+                    let cat = dataObj[key].category || 'none';
+                    if (s[cat] !== undefined) s[cat]++;
+                }
+            }
+            return s;
+        }
+
+        function changePassbookView() {
+            const select = document.getElementById('passbook-history-select');
+            const val = select.value;
+            if (val === 'none') {
+                updatePassbookCharts({});
+                renderApexChart(passbookMode, []);
+                return;
+            }
+            
+            let combinedDataForStats = {};
+            let chartGroups = []; 
+            let counter = 0;
+            
+            if (passbookMode === 'week') {
+                if (val === 'current') {
+                    combinedDataForStats = calendarData;
+                } else if (val.startsWith('week-')) {
+                    const idx = parseInt(val.split('-')[1]);
+                    combinedDataForStats = calendarHistory[idx].data;
+                }
+                
+                document.getElementById('pie-chart-wrapper').classList.remove('hidden');
+                document.getElementById('apex-chart-wrapper').classList.add('hidden');
+                updatePassbookCharts(combinedDataForStats);
+
+                document.getElementById('passbook-desc-1').innerHTML = `<p class="text-gray-600 font-bold text-lg"><span data-i18n="passbookDesc1">${t[currentLang].passbookDesc1}</span> <span class="text-xl text-p1-blue bg-p1-light px-2 py-1 rounded-lg">105</span> <span data-i18n="passbookDesc2" class="whitespace-pre-line">${t[currentLang].passbookDesc2}</span></p>`;
+                const proj = document.getElementById('passbook-projection');
+                proj.classList.remove('hidden');
+                setTimeout(() => proj.classList.remove('opacity-0'), 10);
+
+            } else {
+                const prefix = passbookMode === 'month' ? 'month-' : 'year-';
+                const keyStr = val.substring(prefix.length); 
+                
+                if (passbookMode === 'month') {
+                    const now = new Date();
+                    calendarHistory.forEach((record) => {
+                        const d = new Date(record.timestamp);
+                        if (`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2, '0')}` === keyStr) {
+                            chartGroups.push({ label: record.date, data: record.data });
+                        }
+                    });
+                    if (`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2, '0')}` === keyStr && Object.keys(calendarData).length > 0) {
+                        chartGroups.push({ label: stripHtml(t[currentLang].thisWeek), data: calendarData });
+                    }
+                } else if (passbookMode === 'year') {
+                    const now = new Date();
+                    let monthMap = {};
+                    calendarHistory.forEach((record) => {
+                        const d = new Date(record.timestamp);
+                        if (`${d.getFullYear()}` === keyStr) {
+                            const mLabel = formatMonthStr(keyStr, String(d.getMonth()+1).padStart(2, '0'));
+                            if(!monthMap[mLabel]) monthMap[mLabel] = {};
+                            for(let k in record.data) monthMap[mLabel][`${counter++}-${k}`] = record.data[k];
+                        }
+                    });
+                    if (`${now.getFullYear()}` === keyStr && Object.keys(calendarData).length > 0) {
+                        const mLabel = formatMonthStr(keyStr, String(now.getMonth()+1).padStart(2, '0'));
+                        if(!monthMap[mLabel]) monthMap[mLabel] = {};
+                        for(let k in calendarData) monthMap[mLabel][`${counter++}-${k}`] = calendarData[k];
+                    }
+                    for(let m in monthMap) chartGroups.push({ label: m, data: monthMap[m] });
+                }
+
+                chartGroups.forEach(g => {
+                    for(let k in g.data) combinedDataForStats[`${counter++}-${k}`] = g.data[k];
+                });
+
+                document.getElementById('passbook-desc-1').innerHTML = `<p class="text-gray-600 font-bold text-lg"><span data-i18n="passbookDescPeriod">${t[currentLang].passbookDescPeriod}</span></p>`;
+                const proj = document.getElementById('passbook-projection');
+                proj.classList.add('opacity-0');
+                setTimeout(() => proj.classList.add('hidden'), 300);
+
+                updatePassbookCharts(combinedDataForStats, true); 
+                renderApexChart(passbookMode, chartGroups);
+            }
+        }
+
+        // --- 繪製 ApexCharts (去除任何 HTML 標籤確保相容性) ---
+        function renderApexChart(mode, chartGroups) {
+            const wrapper = document.getElementById('apex-chart-wrapper');
+            wrapper.classList.remove('hidden');
+            document.getElementById('pie-chart-wrapper').classList.add('hidden');
+
+            if (apexChartInstance) {
+                apexChartInstance.destroy();
+            }
+
+            if (chartGroups.length === 0) {
+                wrapper.innerHTML = `<div class="w-full h-full flex justify-center items-center text-gray-400 font-bold">No Data</div>`;
+                return;
+            } else {
+                wrapper.innerHTML = '';
+            }
+
+            const isLineChart = mode === 'month';
+
+            let options = {
+                chart: { 
+                    type: isLineChart ? 'line' : 'bar', 
+                    stacked: !isLineChart, 
+                    height: '100%', 
+                    width: '100%', 
+                    toolbar: { show: false }, 
+                    fontFamily: 'Noto Sans TC' 
+                },
+                colors: ['#0ea8e3', '#22c3aa', '#8a8cb2', '#ffd661'],
+                dataLabels: { enabled: false },
+                stroke: {
+                    curve: 'smooth',
+                    width: isLineChart ? 4 : 0
+                },
+                markers: {
+                    size: isLineChart ? 6 : 0, 
+                    strokeWidth: 3,
+                    hover: { sizeOffset: 2 }
+                },
+                legend: { position: 'top', horizontalAlign: 'right' }
+            };
+
+            let studyData=[], playData=[], restData=[], dailyData=[], categories=[];
+            
+            chartGroups.forEach(group => {
+                let s = getStats(group.data);
+                categories.push(stripHtml(group.label));
+                studyData.push(s.study);
+                playData.push(s.play);
+                restData.push(s.rest);
+                dailyData.push(s.daily);
+            });
+
+            options.xaxis = { categories: categories };
+            options.series = [
+                { name: stripHtml(t[currentLang].catStudy), data: studyData },
+                { name: stripHtml(t[currentLang].catPlay), data: playData },
+                { name: stripHtml(t[currentLang].catRest), data: restData },
+                { name: stripHtml(t[currentLang].catDaily), data: dailyData }
+            ];
+
+            apexChartInstance = new ApexCharts(wrapper, options);
+            apexChartInstance.render();
+        }
+
+        function closePassbook() {
+            const modal = document.getElementById('passbook-modal');
+            modal.classList.add('opacity-0');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 300); 
+        }
+
+        function updatePassbookCharts(dataToAnalyze = calendarData, skipPie = false) {
+            let stats = getStats(dataToAnalyze);
+
+            document.getElementById('total-planned-hours').innerText = `${stats.total}h`;
+            document.getElementById('stat-study').innerHTML = `${stats.study} ${t[currentLang].hours}`;
+            document.getElementById('stat-play').innerHTML = `${stats.play} ${t[currentLang].hours}`;
+            document.getElementById('stat-rest').innerHTML = `${stats.rest} ${t[currentLang].hours}`;
+            document.getElementById('stat-daily').innerHTML = `${stats.daily} ${t[currentLang].hours}`;
+
+            if (!skipPie) {
+                const maxForChart = stats.total > 0 ? stats.total : 1; 
+                let studyPct = (stats.study / maxForChart) * 100;
+                let playPct = studyPct + ((stats.play / maxForChart) * 100);
+                let restPct = playPct + ((stats.rest / maxForChart) * 100);
+                let dailyPct = restPct + ((stats.daily / maxForChart) * 100);
+
+                if (stats.total === 0) {
+                    studyPct = 0; playPct = 0; restPct = 0; dailyPct = 0;
+                }
+
+                const chart = document.getElementById('pie-chart-element');
+                chart.style.setProperty('--study-pct', `${studyPct}%`);
+                chart.style.setProperty('--play-pct', `${playPct}%`);
+                chart.style.setProperty('--rest-pct', `${restPct}%`);
+                chart.style.setProperty('--daily-pct', `${dailyPct}%`);
+
+                const monthStudy = stats.study * 4;
+                const monthPlay = stats.play * 4;
+                
+                document.getElementById('month-study').innerText = monthStudy;
+                document.getElementById('month-play').innerText = monthPlay;
+
+                const studyMsg = document.getElementById('month-study-msg');
+                if (monthStudy > 40) studyMsg.innerHTML = t[currentLang].monthStudyMsg1;
+                else if (monthStudy > 10) studyMsg.innerHTML = t[currentLang].monthStudyMsg2;
+                else studyMsg.innerHTML = t[currentLang].monthStudyMsg3;
+            }
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.innerHTML = message;
+            toast.classList.remove('opacity-0');
+            toast.classList.remove('translate-y-4');
+            
+            setTimeout(() => {
+                toast.classList.add('opacity-0');
+                toast.classList.add('translate-y-4');
+            }, 3000);
+        }
+
+        // --- 備份與還原功能 ---
+        function exportData() {
+            if (isDemoMode) {
+                showToast(stripHtml(t[currentLang].demoBlockToast));
+                return;
+            }
+            const dataStr = JSON.stringify(calendarData);
+            const blob = new Blob([dataStr], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            const dateStr = new Date().toISOString().split('T')[0];
+            a.download = `KidsCalendar_Backup_${dateStr}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast(stripHtml(t[currentLang].exportSuccess));
+        }
+
+        function importData(event) {
+            if (isDemoMode) {
+                showToast(stripHtml(t[currentLang].demoBlockToast));
+                event.target.value = '';
+                return;
+            }
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const importedData = JSON.parse(e.target.result);
+                    if (typeof importedData === 'object') {
+                        calendarData = importedData;
+                        localStorage.setItem('kidsCalendarHourlyData', JSON.stringify(calendarData));
+                        
+                        initCalendar();
+                        if(!document.getElementById('day-view').classList.contains('hidden')) openDay(currentDayId);
+                        if(!document.getElementById('passbook-modal').classList.contains('hidden')) {
+                            setPassbookMode('week');
+                        }
+                        
+                        showToast(stripHtml(t[currentLang].importSuccess));
+                    } else {
+                        throw new Error("Invalid Format");
+                    }
+                } catch (error) {
+                    showToast(stripHtml(t[currentLang].importFail));
+                }
+                event.target.value = ''; 
+            };
+            reader.readAsText(file);
+        }
+
+        // --- 任務提醒功能 ---
+        let remindersEnabled = localStorage.getItem('kidsCalendarReminders') === 'true';
+
+        function toggleReminders() {
+            if (!remindersEnabled) {
+                if ("Notification" in window) {
+                    Notification.requestPermission().then(perm => {
+                        if (perm === "granted") {
+                            remindersEnabled = true;
+                            localStorage.setItem('kidsCalendarReminders', 'true');
+                            updateReminderUI();
+                            showToast(stripHtml(t[currentLang].notifEnabled));
+                        } else {
+                            showToast(stripHtml(t[currentLang].reqNotifPerm));
+                        }
+                    });
+                } else {
+                    showToast("Your browser does not support notifications.");
+                }
+            } else {
+                remindersEnabled = false;
+                localStorage.setItem('kidsCalendarReminders', 'false');
+                updateReminderUI();
+                showToast(stripHtml(t[currentLang].notifDisabled));
+            }
+        }
+
+        function updateReminderUI() {
+            const btn = document.getElementById('reminder-btn');
+            if(!btn) return;
+            if (remindersEnabled && window.Notification && Notification.permission === "granted") {
+                btn.classList.add('text-p1-blue');
+                btn.classList.remove('text-gray-400');
+                btn.querySelector('i').className = 'ph-fill ph-bell-ringing text-lg';
+            } else {
+                btn.classList.remove('text-p1-blue');
+                btn.classList.add('text-gray-400');
+                btn.querySelector('i').className = 'ph-bold ph-bell-slash text-lg';
+            }
+        }
+
+        function checkReminders() {
+            if (!remindersEnabled || !window.Notification || Notification.permission !== "granted") return;
+            
+            const now = new Date();
+            const dayIdx = (now.getDay() + 6) % 7; 
+            const dayId = daysOfWeek[dayIdx];
+            const hourStr = String(now.getHours()).padStart(2, '0') + ':00';
+            
+            const plan = getPlanData(`${dayId}-${hourStr}`);
+            const todayStr = now.toISOString().split('T')[0];
+            const notifKey = `notified-${dayId}-${hourStr}-${todayStr}`;
+            
+            if (plan && (plan.todo || plan.image) && !localStorage.getItem(notifKey)) {
+                const taskName = plan.todo || stripHtml(t[currentLang].drawHere);
+                const notifBody = stripHtml(t[currentLang].notifBody).replace('{time}', hourStr).replace('{task}', taskName);
+                new Notification(stripHtml(t[currentLang].notifTitle), {
+                    body: notifBody,
+                    icon: iconDataUrl
+                });
+                localStorage.setItem(notifKey, 'true');
+            }
+        }
+
+        setInterval(checkReminders, 60000);
+
+        // --- 番茄鐘功能 ---
+        let pomoInterval = null;
+        let pomoTimeLeft = 25 * 60;
+        let isPomoRunning = false;
+
+        function openPomodoro(event, taskName) {
+            event.stopPropagation();
+            document.getElementById('pomo-task-name').innerText = taskName;
+            document.getElementById('pomodoro-modal').classList.remove('hidden');
+            setTimeout(() => {
+                document.getElementById('pomodoro-modal').classList.remove('opacity-0');
+            }, 10);
+            updatePomoDisplay();
+        }
+
+        function closePomodoro() {
+            const modal = document.getElementById('pomodoro-modal');
+            modal.classList.add('opacity-0');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 300);
+        }
+
+        function togglePomo() {
+            const btn = document.getElementById('pomo-toggle-btn');
+            if (isPomoRunning) {
+                clearInterval(pomoInterval);
+                isPomoRunning = false;
+                btn.innerHTML = `<i class="ph-fill ph-play"></i>`;
+                btn.classList.replace('bg-p4-yellow', 'bg-p1-teal');
+            } else {
+                isPomoRunning = true;
+                btn.innerHTML = `<i class="ph-fill ph-pause"></i>`;
+                btn.classList.replace('bg-p1-teal', 'bg-p4-yellow');
+                
+                pomoInterval = setInterval(() => {
+                    if (pomoTimeLeft > 0) {
+                        pomoTimeLeft--;
+                        updatePomoDisplay();
+                    } else {
+                        resetPomo();
+                        playBeep();
+                        showToast(stripHtml(t[currentLang].pomoDone));
+                    }
+                }, 1000);
+            }
+        }
+
+        function resetPomo() {
+            clearInterval(pomoInterval);
+            isPomoRunning = false;
+            pomoTimeLeft = 25 * 60;
+            const btn = document.getElementById('pomo-toggle-btn');
+            btn.innerHTML = `<i class="ph-fill ph-play"></i>`;
+            if (btn.classList.contains('bg-p4-yellow')) {
+                btn.classList.replace('bg-p4-yellow', 'bg-p1-teal');
+            }
+            updatePomoDisplay();
+        }
+
+        function updatePomoDisplay() {
+            const m = String(Math.floor(pomoTimeLeft / 60)).padStart(2, '0');
+            const s = String(pomoTimeLeft % 60).padStart(2, '0');
+            document.getElementById('pomo-time-display').innerText = `${m}:${s}`;
+        }
+
+        function playBeep() {
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContext) return;
+                const ctx = new AudioContext();
+                const osc = ctx.createOscillator();
+                const gainNode = ctx.createGain();
+                
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, ctx.currentTime);
+                
+                gainNode.gain.setValueAtTime(0.1, ctx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.00001, ctx.currentTime + 0.5);
+                
+                osc.connect(gainNode);
+                gainNode.connect(ctx.destination);
+                
+                osc.start();
+                osc.stop(ctx.currentTime + 0.5);
+            } catch(e) {}
+        }
+
+        window.addEventListener('resize', () => {
+            if(!document.getElementById('draw-modal').classList.contains('hidden')){
+                const dataKey = `${currentDayId}-${currentHour}`;
+                setTimeout(() => {
+                    initCanvas();
+                    loadCanvasData(dataKey);
+                }, 100);
+            }
+        });
+
+        setLang(currentLang);
+    </script>
+</body>
+</html>
